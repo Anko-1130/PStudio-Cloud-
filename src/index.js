@@ -120,8 +120,8 @@ async function oauthCallback(provider,url,env){let stage='OAUTH_STATE_LOOKUP';tr
    return Response.redirect(destination+'/?pstudio_oauth=email_required&provider='+encodeURIComponent(provider)+'&ticket='+encodeURIComponent(ticket),302);
   }
   if(!emailOk(registrationEmail)||registrationEmail.length>254)throw Error('OAUTH_REGISTRATION_EMAIL_REQUIRED');
-  stage='OAUTH_EMAIL_CHECK';const existing=await env.DB.prepare('SELECT id FROM users WHERE email=? AND id<>?').bind(registrationEmail,userId||'').first();
-  if(existing)throw Error('OAUTH_EMAIL_EXISTS');
+  stage='OAUTH_EMAIL_CHECK';const existing=await env.DB.prepare('SELECT id FROM users WHERE email=? LIMIT 1').bind(registrationEmail).first();
+  if(existing&&existing.id!==userId)throw Error('OAUTH_EMAIL_EXISTS');
   const created=now();
   if(userId){
    const linked=await env.DB.prepare('SELECT email FROM users WHERE id=?').bind(userId).first();
@@ -155,7 +155,7 @@ async function oauthCallback(provider,url,env){let stage='OAUTH_STATE_LOOKUP';tr
  await env.DB.prepare('INSERT INTO oauth_login_codes(code_hash,user_id,return_origin,expires_at,created_at) VALUES(?,?,?,?,?)').bind(await hash(loginCode),userId,destination,now()+120,now()).run();
  await env.DB.prepare('DELETE FROM oauth_states WHERE state_hash=?').bind(await hash(state)).run();
  return Response.redirect(destination+'/?pstudio_oauth=exchange&intent='+encodeURIComponent(row.intent||'login')+'#pstudio_oauth_code='+encodeURIComponent(loginCode),302);
-}catch(error){console.error('[PStudio Cloud] OAuth callback failed at '+stage+': '+String(error?.name||'Error'));throw new Error('OAUTH_STAGE:'+stage);}}
+}catch(error){console.error('[PStudio Cloud] OAuth callback failed at '+stage+': '+String(error?.name||'Error')+': '+String(error?.message||'UNKNOWN').slice(0,240));throw new Error('OAUTH_STAGE:'+stage);}}
 
 
 export default {async fetch(req,env){const ch=cors(req,env),url=new URL(req.url);if(req.method==='OPTIONS')return new Response(null,{status:204,headers:ch});try{if(url.pathname==='/health')return out({ok:true,service:'PStudio Cloud',time:now()},200,ch);if(!url.pathname.startsWith('/v1/'))return out({error:'NOT_FOUND'},404,ch);const origin=req.headers.get('Origin');if(origin&&!ch['access-control-allow-origin'])return out({error:'ORIGIN_NOT_ALLOWED'},403,ch);
