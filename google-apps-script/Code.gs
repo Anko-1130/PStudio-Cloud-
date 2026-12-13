@@ -21,10 +21,10 @@ function doPost(e) {
 
     const to = String(payload.to || '').trim();
     const verificationCode = String(payload.verificationCode || '').trim();
-    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(to) || to.length > 254) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to) || to.length > 254) {
       return json_({ ok: false, error: 'INVALID_RECIPIENT' });
     }
-    if (!/^\\d{8}$/.test(verificationCode)) {
+    if (!/^\d{8}$/.test(verificationCode)) {
       return json_({ ok: false, error: 'INVALID_VERIFICATION_CODE' });
     }
 
@@ -43,7 +43,7 @@ function doPost(e) {
       'このコードは10分間有効で、一度だけ使用できます。',
       '第三者には共有しないでください。',
       '心当たりがない場合は、このメールを破棄してください。'
-    ].join('\\n');
+    ].join('\n');
     const htmlBody = '<!doctype html><html lang="ja"><meta charset="utf-8">' +
       '<meta name="viewport" content="width=device-width">' +
       '<body style="margin:0;background:#f3f5f9;color:#172033;font-family:Arial,sans-serif;padding:32px 16px">' +
