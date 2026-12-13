@@ -124,7 +124,39 @@ if(url.pathname==='/v1/auth/oauth/exchange'&&req.method==='POST'){
  const s=await session(account.id,env);
  return out({ok:true,user:{id:account.id,email:account.email,plan:account.plan},csrfToken:s.csrf},200,{...ch,'set-cookie':cookie(s.token,2592000)});
 }
-if(url.pathname==='/v1/auth/register'&&req.method==='POST'){const d=await body(req),email=String(d.email||'').trim().toLowerCase(),password=String(d.password||'');if(!emailOk(email)||email.length>254)return out({error:'INVALID_EMAIL'},400,ch);if(password.length<12||password.length>128)return out({error:'PASSWORD_POLICY'},400,ch);await limit(env,'register:'+email,4,3600);if(await env.DB.prepare('SELECT id FROM users WHERE email=?').bind(email).first())return out({error:'ACCOUNT_EXISTS'},409,ch);const p=await passHash(password),id=crypto.randomUUID(),token=b64(bytes(32)),created=now();await env.DB.batch([env.DB.prepare("INSERT INTO users(id,email,password_hash,password_salt,email_verified,plan,created_at,updated_at) VALUES(?,?,?, ?,0,'free',?,?)").bind(id,email,p.hash,p.salt,created,created),env.DB.prepare('INSERT INTO email_verifications(id,user_id,token_hash,expires_at,created_at) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),id,await hash(token),created+3600,created)]);try{await mail(env,email,'https://pstudio-engine.abrdns.com/cloud-api/v1/auth/verify?token='+encodeURIComponent(token));}catch(e){await env.DB.prepare('DELETE FROM users WHERE id=?').bind(id).run();throw e;}return out({ok:true,message:'Verification email sent.'},201,ch);}
+if(url.pathname==='/v1/auth/register'&&req.method==='POST'){
+ let stage='REGISTER_REQUEST';
+ let createdUserId='';
+ try{
+  const d=await body(req),email=String(d.email||'').trim().toLowerCase(),password=String(d.password||'');
+  if(!emailOk(email)||email.length>254)return out({error:'INVALID_EMAIL'},400,ch);
+  if(password.length<12||password.length>128)return out({error:'PASSWORD_POLICY'},400,ch);
+  stage='REGISTER_RATE_LIMIT';
+  await limit(env,'register:'+email,4,3600);
+  stage='REGISTER_ACCOUNT_CHECK';
+  if(await env.DB.prepare('SELECT id FROM users WHERE email=?').bind(email).first())return out({error:'ACCOUNT_EXISTS'},409,ch);
+  stage='REGISTER_PASSWORD_HASH';
+  const p=await passHash(password),id=crypto.randomUUID(),token=b64(bytes(32)),created=now();
+  createdUserId=id;
+  stage='REGISTER_DATABASE_WRITE';
+  await env.DB.batch([
+   env.DB.prepare("INSERT INTO users(id,email,password_hash,password_salt,email_verified,plan,created_at,updated_at) VALUES(?,?,?, ?,0,'free',?,?)").bind(id,email,p.hash,p.salt,created,created),
+   env.DB.prepare('INSERT INTO email_verifications(id,user_id,token_hash,expires_at,created_at) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),id,await hash(token),created+3600,created)
+  ]);
+  stage='REGISTER_EMAIL_SEND';
+  await mail(env,email,'https://pstudio-engine.abrdns.com/cloud-api/v1/auth/verify?token='+encodeURIComponent(token));
+  return out({ok:true,message:'Verification email sent.'},201,ch);
+ }catch(e){
+  console.error('[PStudio Cloud] registration failed at '+stage+': '+String(e?.message||e));
+  if(createdUserId){
+   try{await env.DB.prepare('DELETE FROM users WHERE id=?').bind(createdUserId).run();}
+   catch(cleanupError){console.error('[PStudio Cloud] registration rollback failed: '+String(cleanupError?.message||cleanupError));}
+  }
+  if(e?.message==='RATE_LIMITED')return out({error:'RATE_LIMITED'},429,ch);
+  if(String(e?.message||'').startsWith('EMAIL_'))return out({error:e.message},503,ch);
+  return out({error:stage},500,ch);
+ }
+}
 if(url.pathname==='/v1/auth/resend-verification'&&req.method==='POST'){const d=await body(req),email=String(d.email||'').trim().toLowerCase();if(!emailOk(email)||email.length>254)return out({error:'INVALID_EMAIL'},400,ch);await limit(env,'resend-verification:'+email,3,3600);const user=await env.DB.prepare('SELECT id,email_verified FROM users WHERE email=?').bind(email).first();if(user&&!user.email_verified){const token=b64(bytes(32)),created=now();await env.DB.prepare('INSERT INTO email_verifications(id,user_id,token_hash,expires_at,created_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET id=excluded.id,token_hash=excluded.token_hash,expires_at=excluded.expires_at,created_at=excluded.created_at').bind(crypto.randomUUID(),user.id,await hash(token),created+3600,created).run();await mail(env,email,'https://pstudio-engine.abrdns.com/cloud-api/v1/auth/verify?token='+encodeURIComponent(token));}return out({ok:true,message:'If the account needs verification, a new email has been sent.'},200,ch);}
 if(url.pathname==='/v1/auth/verify'&&req.method==='GET'){const token=url.searchParams.get('token')||'',row=await env.DB.prepare('SELECT user_id FROM email_verifications WHERE token_hash=? AND expires_at>=?').bind(await hash(token),now()).first();if(!row)return out({error:'INVALID_OR_EXPIRED_TOKEN'},400,ch);await env.DB.batch([env.DB.prepare('UPDATE users SET email_verified=1,updated_at=? WHERE id=?').bind(now(),row.user_id),env.DB.prepare('DELETE FROM email_verifications WHERE user_id=?').bind(row.user_id)]);return out({ok:true,message:'Email verified. You can sign in.'},200,ch);}
 if(url.pathname==='/v1/auth/login'&&req.method==='POST'){const d=await body(req),email=String(d.email||'').trim().toLowerCase(),password=String(d.password||'');await limit(env,'login:'+email,10,900);const u=await env.DB.prepare('SELECT id,email,password_hash,password_salt,email_verified,plan FROM users WHERE email=?').bind(email).first();if(!u)return out({error:'INVALID_CREDENTIALS'},401,ch);if(!u.email_verified)return out({error:'EMAIL_NOT_VERIFIED'},403,ch);const p=await passHash(password,u.password_salt);if(p.hash!==u.password_hash)return out({error:'INVALID_CREDENTIALS'},401,ch);const s=await session(u.id,env);return out({ok:true,user:{id:u.id,email:u.email,plan:u.plan},csrfToken:s.csrf},200,{...ch,'set-cookie':cookie(s.token,2592000)});}
