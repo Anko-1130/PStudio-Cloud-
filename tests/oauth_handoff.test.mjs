@@ -22,6 +22,12 @@ test('OAuth callback creates a hashed, short-lived one-time handoff code in the 
   assert.ok(!source.includes("location:destination+'/?pstudio_oauth=success'"));
 });
 
+test('OAuth provider callbacks stay on the PStudio origin and same-origin proxy', () => {
+  assert.ok(source.includes("const oauthRedirect=provider=>'https://pstudio-engine.abrdns.com/cloud-api/v1/auth/oauth/'+provider+'/callback'"));
+  assert.ok(source.includes('redirect_uri:oauthRedirect(provider)'));
+  assert.equal((source.match(/oauthRedirect\(origin,provider\)/g)||[]).length,0);
+});
+
 test('OAuth handoff exchange validates origin and consumes the code once', () => {
   assert.ok(source.includes("if(url.pathname==='/v1/auth/oauth/exchange'&&req.method==='POST')"));
   assert.ok(source.includes('row.return_origin!==origin'));
