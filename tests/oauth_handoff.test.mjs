@@ -17,7 +17,8 @@ test('OAuth callback creates a hashed, short-lived one-time handoff code in the 
   assert.ok(source.includes('#pstudio_oauth_code='));
   assert.ok(source.includes('DELETE FROM oauth_login_codes WHERE expires_at<?'));
   const callback = source.slice(source.indexOf('async function oauthCallback'), source.indexOf('export default'));
-  assert.ok(callback.indexOf('INSERT INTO oauth_login_codes') < callback.indexOf('DELETE FROM oauth_states'));
+  const loginCodePath=callback.slice(callback.indexOf('const loginCode='));
+  assert.ok(loginCodePath.indexOf('INSERT INTO oauth_login_codes') < loginCodePath.indexOf('DELETE FROM oauth_states'));
   assert.ok(source.includes('SELECT return_origin,intent FROM oauth_states WHERE state_hash=? AND expires_at>=?'));
   assert.ok(!source.includes("location:destination+'/?pstudio_oauth=success'"));
 });
@@ -55,7 +56,7 @@ test('OAuth login requires an existing provider identity and never auto-register
   const callback = source.slice(source.indexOf('async function oauthCallback'), source.indexOf('export default'));
   assert.ok(callback.includes("if(row.intent==='login')"));
   assert.ok(callback.includes("if(!userId)throw Error('OAUTH_ACCOUNT_NOT_FOUND')"));
-  assert.ok(callback.includes("if(userId)throw Error('OAUTH_ACCOUNT_EXISTS')"));
+  assert.ok(callback.includes("if(!linked||!String(linked.email||'').endsWith('@oauth.pstudio.invalid'))throw Error('OAUTH_ACCOUNT_EXISTS')"));
   assert.ok(callback.includes("if(existing)throw Error('OAUTH_EMAIL_EXISTS')"));
 });
 
@@ -68,4 +69,24 @@ test('OAuth completion redirects preserve the selected account mode', () => {
 test('OAuth callback failure preserves mode and safely defaults invalid state', () => {
   assert.ok(source.includes("encodeURIComponent(row?.intent||'login')+'&oauth_error='+reason"));
   assert.ok(source.includes("encodeURIComponent(intent)+'&oauth_error='+reason"));
+});
+
+test('OAuth registration requires a user-supplied email and stores it with the short-lived state', () => {
+  assert.ok(source.includes("intent==='register'?String(url.searchParams.get('email')||'').trim().toLowerCase():''"));
+  assert.ok(source.includes('registration_email,expires_at,created_at'));
+  assert.ok(source.includes('SELECT provider,verifier,return_origin,intent,registration_email FROM oauth_states'));
+});
+
+test('OAuth registration creates an unverified account and sends the normal verification email', () => {
+  const callback = source.slice(source.indexOf('async function oauthCallback'), source.indexOf('export default'));
+  assert.ok(callback.includes("email_verified,plan,created_at,updated_at) VALUES(?,?,?,?,0,'free',?,?)"));
+  assert.ok(callback.includes("await mail(env,registrationEmail,'https://pstudio-engine.abrdns.com/cloud-api/v1/auth/verify?token='"));
+  assert.ok(callback.includes("pstudio_oauth=verification_sent"));
+  assert.ok(!callback.includes("email_verified,plan,created_at,updated_at) VALUES(?,?,?,?,1,'free',?,?)"));
+});
+
+test('OAuth login refuses unverified or synthetic legacy email accounts', () => {
+  const callback = source.slice(source.indexOf('async function oauthCallback'), source.indexOf('export default'));
+  assert.ok(callback.includes("if(String(linked.email||'').endsWith('@oauth.pstudio.invalid'))throw Error('OAUTH_EMAIL_REQUIRED')"));
+  assert.ok(callback.includes("if(!linked.email_verified)throw Error('OAUTH_EMAIL_NOT_VERIFIED')"));
 });
