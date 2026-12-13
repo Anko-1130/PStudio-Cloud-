@@ -15,6 +15,10 @@ test('OAuth callback creates a hashed, short-lived one-time handoff code in the 
   assert.ok(source.includes('await hash(loginCode)'));
   assert.ok(source.includes('now()+120'));
   assert.ok(source.includes('#pstudio_oauth_code='));
+  assert.ok(source.includes('DELETE FROM oauth_login_codes WHERE expires_at<?'));
+  const callback = source.slice(source.indexOf('async function oauthCallback'), source.indexOf('export default'));
+  assert.ok(callback.indexOf('INSERT INTO oauth_login_codes') < callback.indexOf('DELETE FROM oauth_states'));
+  assert.ok(source.includes('SELECT return_origin FROM oauth_states WHERE state_hash=? AND expires_at>=?'));
   assert.ok(!source.includes("location:destination+'/?pstudio_oauth=success'"));
 });
 
