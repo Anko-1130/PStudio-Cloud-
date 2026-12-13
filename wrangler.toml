@@ -9,8 +9,8 @@ PUBLIC_API_ORIGIN = "https://pstudio-cloud.<your-subdomain>.workers.dev"
 
 [[d1_databases]]
 binding = "DB"
-database_name = "pstudio-cloud-db"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_name = "pstudio-db"
+database_id = "bca9f857-f9d0-40aa-9245-2e8d1e52b698"
 migrations_dir = "migrations"
 
 [[r2_buckets]]
