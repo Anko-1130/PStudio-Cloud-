@@ -21,6 +21,8 @@ test('Apps Script sender authenticates requests and only sends eight-digit PStud
   assert.ok(gas.includes('constantTimeEqual_'));
   assert.ok(gas.includes('payload.verificationCode'));
   assert.ok(gas.includes('verificationCode'));
+  assert.ok(gas.includes("!/^\\d{8}$/.test(verificationCode)"));
+  assert.ok(gas.includes(".join('\\n')"));
   assert.ok(gas.includes('PStudio | メールアドレス確認コード'));
   assert.ok(gas.includes('PStudio Account Security'));
   assert.ok(gas.includes('MailApp.getRemainingDailyQuota()'));
