@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { isVerificationCode } from '../src/index.js';
 
 const source = readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
 const migration = readFileSync(new URL('../migrations/0004_oauth_login_codes.sql', import.meta.url), 'utf8');
@@ -57,7 +58,7 @@ test('OAuth login requires an existing provider identity and never auto-register
   assert.ok(callback.includes("if(row.intent==='login')"));
   assert.ok(callback.includes("if(!userId)throw Error('OAUTH_ACCOUNT_NOT_FOUND')"));
   assert.ok(callback.includes("if(!linked||!String(linked.email||'').endsWith('@oauth.pstudio.invalid'))throw Error('OAUTH_ACCOUNT_EXISTS')"));
-  assert.ok(callback.includes("if(existing)throw Error('OAUTH_EMAIL_EXISTS')"));
+  assert.ok(callback.includes("if(existing&&existing.id!==userId)throw Error('OAUTH_EMAIL_EXISTS')"));
 });
 
 test('OAuth completion redirects preserve the selected account mode', () => {
@@ -89,4 +90,13 @@ test('OAuth login refuses unverified or synthetic legacy email accounts', () => 
   const callback = source.slice(source.indexOf('async function oauthCallback'), source.indexOf('export default'));
   assert.ok(callback.includes("if(String(linked.email||'').endsWith('@oauth.pstudio.invalid'))throw Error('OAUTH_EMAIL_REQUIRED')"));
   assert.ok(callback.includes("if(!linked.email_verified)throw Error('OAUTH_EMAIL_NOT_VERIFIED')"));
+});
+
+
+test('email verification accepts exactly eight ASCII digits', () => {
+  assert.equal(isVerificationCode('12345678'), true);
+  assert.equal(isVerificationCode('00000000'), true);
+  for (const value of ['1234567', '123456789', '1234abcd', '１２３４５６７８', '', '12345678x']) {
+    assert.equal(isVerificationCode(value), false, 'unexpectedly accepted ' + JSON.stringify(value));
+  }
 });

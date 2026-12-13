@@ -53,7 +53,7 @@ test('email verification uses hashed eight-digit codes with a ten-minute expiry 
   assert.ok(source.includes('while(value>=4200000000)'));
   assert.ok(source.includes('env.DB.batch([env.DB.prepare(\'DELETE FROM email_verification_codes'));
   assert.ok(source.includes('created+600'));
-  assert.ok(source.includes('d{8}$/.test(code)'));
+  assert.ok(source.includes('!isVerificationCode(code)'));
   assert.ok(source.includes("DELETE FROM email_verification_codes WHERE user_id=? AND code_hash=? AND expires_at>=? AND attempts<=5"));
   assert.ok(source.includes("UPDATE email_verification_codes SET attempts=attempts+1"));
   assert.ok(source.includes("DELETE FROM email_verification_codes WHERE user_id=?"));
