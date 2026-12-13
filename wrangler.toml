@@ -1,0 +1,18 @@
+name = "pstudio-cloud"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+ALLOWED_ORIGINS = "https://pstudio-engine.abrdns.com,https://pstudio.onrender.com"
+PUBLIC_API_ORIGIN = "https://pstudio-cloud.<your-subdomain>.workers.dev"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "pstudio-cloud-db"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "ASSETS"
+bucket_name = "pstudio-cloud-assets"
