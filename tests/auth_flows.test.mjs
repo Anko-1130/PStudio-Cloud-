@@ -127,3 +127,14 @@ test('password hash generation is deterministic for a supplied salt and changes 
   assert.equal(first.hash, same.hash);
   assert.notEqual(first.hash, different.hash);
 });
+
+
+test('OAuth callback failures expose a safe stage code instead of masking every exception as database_error', () => {
+  assert.ok(source.includes("let stage='OAUTH_STATE_LOOKUP';try{"));
+  for (const stage of ['OAUTH_TOKEN_EXCHANGE','OAUTH_PROFILE_LOOKUP','OAUTH_IDENTITY_LOOKUP','OAUTH_PASSWORD_HASH','OAUTH_ACCOUNT_BATCH','OAUTH_EMAIL_SEND','OAUTH_LOGIN_CODE_WRITE']) {
+    assert.ok(source.includes("stage='"+stage+"'"), 'missing OAuth diagnostic stage: '+stage);
+  }
+  assert.ok(source.includes("const stageFailure=message.match(/^OAUTH_STAGE:([A-Z_]+)$/)"));
+  assert.ok(source.includes("('diagnostic_'+stageFailure[1].toLowerCase())"));
+  assert.ok(source.includes("OAuth callback failed at '+stage"));
+});
