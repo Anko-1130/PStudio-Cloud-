@@ -20,42 +20,44 @@ function doPost(e) {
     }
 
     const to = String(payload.to || '').trim();
-    const verificationUrl = String(payload.verificationUrl || '');
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to) || to.length > 254) {
+    const verificationCode = String(payload.verificationCode || '').trim();
+    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(to) || to.length > 254) {
       return json_({ ok: false, error: 'INVALID_RECIPIENT' });
     }
-
-    const verificationMatch = /^https:\/\/pstudio-engine\.abrdns\.com\/cloud-api\/v1\/auth\/verify\?token=([A-Za-z0-9_-]{32,100})$/.exec(verificationUrl);
-    if (!verificationMatch) {
-      return json_({ ok: false, error: 'INVALID_VERIFICATION_URL' });
+    if (!/^\\d{8}$/.test(verificationCode)) {
+      return json_({ ok: false, error: 'INVALID_VERIFICATION_CODE' });
     }
 
     if (MailApp.getRemainingDailyQuota() < 1) {
       return json_({ ok: false, error: 'DAILY_QUOTA_EXCEEDED' });
     }
 
-    const subject = 'PStudio メールアドレスの確認';
+    const subject = 'PStudio | メールアドレス確認コード';
     const body = [
       'PStudioへのご登録ありがとうございます。',
-      '次のリンクを開いてメールアドレスを確認してください。',
       '',
-      verificationUrl,
+      '以下の8桁の認証コードを、PStudioの新規登録画面に入力してください。',
       '',
-      'このリンクは1時間で期限切れになります。',
+      verificationCode,
+      '',
+      'このコードは10分間有効で、一度だけ使用できます。',
+      '第三者には共有しないでください。',
       '心当たりがない場合は、このメールを破棄してください。'
-    ].join('\n');
+    ].join('\\n');
     const htmlBody = '<!doctype html><html lang="ja"><meta charset="utf-8">' +
       '<meta name="viewport" content="width=device-width">' +
-      '<body style="margin:0;background:#0b0d12;color:#eef0f6;font-family:Arial,sans-serif;padding:32px 16px">' +
-      '<main style="max-width:520px;margin:auto;background:#151923;border:1px solid #2a3140;border-radius:16px;padding:32px">' +
-      '<p style="font-size:12px;letter-spacing:3px;color:#9ca8bf">PSTUDIO ACCOUNT</p>' +
+      '<body style="margin:0;background:#f3f5f9;color:#172033;font-family:Arial,sans-serif;padding:32px 16px">' +
+      '<main style="max-width:520px;margin:auto;background:#fff;border:1px solid #e2e6ef;border-radius:16px;padding:32px">' +
+      '<p style="font-size:12px;letter-spacing:3px;color:#64748b">PSTUDIO ACCOUNT</p>' +
       '<h1 style="font-size:24px">メールアドレスを確認してください</h1>' +
-      '<p style="line-height:1.8;color:#c5cada">PStudioへのご登録ありがとうございます。アカウントを有効にするには、次のボタンからメールアドレスを確認してください。</p>' +
-      '<p style="margin:28px 0"><a href="' + verificationUrl + '" style="display:inline-block;background:#e8edf7;color:#111827;text-decoration:none;font-weight:700;padding:13px 22px;border-radius:9px">メールアドレスを確認</a></p>' +
-      '<p style="font-size:13px;line-height:1.7;color:#a5aec0">このリンクは1時間で期限切れになります。心当たりがない場合は、このメールを破棄してください。</p>' +
+      '<p style="line-height:1.8;color:#475569">PStudioへのご登録ありがとうございます。次の8桁の認証コードを、PStudioの新規登録画面に入力してください。</p>' +
+      '<div style="margin:28px 0;padding:22px;background:#f1f5f9;border-radius:12px;text-align:center;font-size:32px;font-weight:700;letter-spacing:8px;color:#111827;font-variant-numeric:tabular-nums">' + verificationCode + '</div>' +
+      '<p style="font-size:13px;line-height:1.8;color:#64748b">このコードは10分間有効で、一度だけ使用できます。第三者には共有しないでください。心当たりがない場合は、このメールを破棄してください。</p>' +
+      '<hr style="border:0;border-top:1px solid #e2e8f0;margin:28px 0">' +
+      '<p style="font-size:12px;color:#94a3b8">PStudio Account Security</p>' +
       '</main></body></html>';
 
-    MailApp.sendEmail({ to: to, subject: subject, body: body, htmlBody: htmlBody, name: 'PStudio' });
+    MailApp.sendEmail({ to: to, subject: subject, body: body, htmlBody: htmlBody, name: 'PStudio Account' });
     return json_({ ok: true });
   } catch (err) {
     console.error('PStudio mail sender failed: ' + String(err && err.message || err));
