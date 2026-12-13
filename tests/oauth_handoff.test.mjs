@@ -49,8 +49,8 @@ test('OAuth handoff migration stores only a code hash and expires old codes', ()
 
 test('OAuth state preserves login versus registration intent', () => {
   assert.ok(source.includes("const intent=url.searchParams.get('intent')==='register'?'register':'login'"));
-  assert.ok(source.includes('return_origin,intent,expires_at,created_at'));
-  assert.ok(source.includes('SELECT provider,verifier,return_origin,intent FROM oauth_states'));
+  assert.ok(source.includes('return_origin,intent,registration_email,expires_at,created_at'));
+  assert.ok(source.includes('SELECT provider,verifier,return_origin,intent,registration_email FROM oauth_states'));
 });
 test('OAuth login requires an existing provider identity and never auto-registers', () => {
   const callback = source.slice(source.indexOf('async function oauthCallback'), source.indexOf('export default'));
