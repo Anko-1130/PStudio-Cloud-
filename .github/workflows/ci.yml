@@ -16,4 +16,5 @@ jobs:
       - run: node -e "JSON.parse(require('fs').readFileSync('package.json','utf8'))"
       - run: test -s migrations/0001_init.sql
       - run: test -s migrations/0002_d1_asset_chunks.sql
+      - run: test -s migrations/0003_oauth.sql
       - run: '! grep -R -E "ASSETS|r2_buckets|R2" src/index.js wrangler.toml'
