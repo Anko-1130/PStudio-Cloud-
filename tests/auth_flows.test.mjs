@@ -49,6 +49,9 @@ test('session lookup checks expiry and only accepts verified accounts', () => {
 test('email verification uses hashed eight-digit codes with a ten-minute expiry and one-time consumption', () => {
   assert.ok(source.includes('email_verification_codes(user_id,code_hash,attempts,expires_at,created_at,last_sent_at)'));
   assert.ok(source.includes('await hash(code)'));
+  assert.ok(source.includes('constantTimeEqual(row.code_hash,await hash(code))'));
+  assert.ok(source.includes('while(value>=4200000000)'));
+  assert.ok(source.includes('env.DB.batch([env.DB.prepare(\'DELETE FROM email_verification_codes'));
   assert.ok(source.includes('created+600'));
   assert.ok(source.includes('d{8}$/.test(code)'));
   assert.ok(source.includes("DELETE FROM email_verification_codes WHERE user_id=? AND code_hash=? AND expires_at>=? AND attempts<=5"));
@@ -133,7 +136,7 @@ test('verification endpoint creates a session after successful code validation',
 test('verification mail sends an eight-digit code and does not use a clickable verification link', () => {
   const gas=readFileSync(new URL('../google-apps-script/Code.gs',import.meta.url),'utf8');
   assert.ok(gas.includes('payload.verificationCode'));
-  assert.ok(gas.includes('/^\\\\d{8}$/'));
+  assert.ok(gas.includes("!/^\\d{8}$/.test(verificationCode)"));
   assert.ok(gas.includes('PStudio | メールアドレス確認コード'));
   assert.ok(gas.includes('PStudio Account Security'));
   assert.ok(!gas.includes('verificationUrl'));
