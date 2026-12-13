@@ -49,12 +49,13 @@ async function providerProfile(provider,accessToken){
  throw Error('OAUTH_PROVIDER_INVALID');
 }
 async function oauthStart(provider,url,env){
- const cfg=OAUTH_PROVIDERS[provider];if(!cfg||!env[cfg.client]||!env[cfg.secret])return out({error:'OAUTH_PROVIDER_NOT_CONFIGURED'},503);
- const state=b64(bytes(32)),verifier=b64(bytes(48)),challenge=b64(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(verifier))));
- const origin=(env.PUBLIC_API_ORIGIN||url.origin).replace(/\/$/,'');
+ const cfg=OAUTH_PROVIDERS[provider];
  const returnOrigin=(url.searchParams.get('return_to')||'').trim();
  const allowed=(env.ALLOWED_ORIGINS||'').split(',').map(x=>x.trim());
  const destination=allowed.includes(returnOrigin)?returnOrigin:allowed[0];
+ if(!cfg||!env[cfg.client]||!env[cfg.secret])return Response.redirect(destination+'/?pstudio_oauth=not_configured&provider='+encodeURIComponent(provider),302);
+ const state=b64(bytes(32)),verifier=b64(bytes(48)),challenge=b64(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(verifier))));
+ const origin=(env.PUBLIC_API_ORIGIN||url.origin).replace(/\/$/,'');
  await env.DB.prepare('INSERT INTO oauth_states(state_hash,provider,verifier,return_origin,expires_at,created_at) VALUES(?,?,?,?,?,?)').bind(await hash(state),provider,verifier,destination,now()+600,now()).run();
  const q={client_id:env[cfg.client],redirect_uri:oauthRedirect(origin,provider),response_type:'code',scope:cfg.scope,state,code_challenge:challenge,code_challenge_method:'S256'};
  if(provider==='google')q.access_type='online';
