@@ -103,6 +103,7 @@ test('email verification accepts exactly eight ASCII digits', () => {
 
 
 test('OAuth registration relies on the users.email unique constraint, not a preflight email SELECT', () => {
+  const callback = source.slice(source.indexOf('async function oauthCallback'), source.indexOf('export default'));
   assert.ok(!callback.includes("stage='OAUTH_EMAIL_CHECK'"));
   assert.ok(!callback.includes("SELECT id FROM users WHERE email=? LIMIT 1"));
   assert.ok(callback.includes("stage='OAUTH_ACCOUNT_BATCH'"));
