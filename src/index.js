@@ -71,8 +71,12 @@ async function oauthCallback(provider,url,env){
  const origin=(env.PUBLIC_API_ORIGIN||url.origin).replace(/\/$/,'');
  const redirect=oauthRedirect(origin,provider);
  const tokenResponse=await fetch(cfg.token,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded',accept:'application/json'},body:formBody({grant_type:'authorization_code',code,redirect_uri:redirect,client_id:env[cfg.client],client_secret:env[cfg.secret],code_verifier:row.verifier})});
- if(!tokenResponse.ok)throw Error('OAUTH_TOKEN_EXCHANGE_FAILED');
- const tokenData=await tokenResponse.json();if(!tokenData.access_token)throw Error('OAUTH_TOKEN_EXCHANGE_FAILED');
+ const tokenData=await tokenResponse.json().catch(()=>({}));
+ if(!tokenResponse.ok||!tokenData.access_token){
+  const providerError=String(tokenData.error||'').toLowerCase();
+  const safeReason=({incorrect_client_credentials:'client_credentials_invalid',invalid_client:'client_credentials_invalid',unauthorized_client:'client_credentials_invalid',redirect_uri_mismatch:'redirect_uri_mismatch',bad_verification_code:'authorization_code_invalid',invalid_grant:'authorization_code_invalid'})[providerError]||'provider_rejected';
+  throw Error('OAUTH_TOKEN_EXCHANGE_FAILED:'+safeReason);
+ }
  const profile=await providerProfile(provider,tokenData.access_token);if(!profile.subject)throw Error('OAUTH_PROFILE_FAILED');
  let identity=await env.DB.prepare('SELECT user_id FROM oauth_identities WHERE provider=? AND subject=?').bind(provider,profile.subject).first();
  let userId=identity?.user_id;
@@ -96,7 +100,7 @@ async function oauthCallback(provider,url,env){
 export default {async fetch(req,env){const ch=cors(req,env),url=new URL(req.url);if(req.method==='OPTIONS')return new Response(null,{status:204,headers:ch});try{if(url.pathname==='/health')return out({ok:true,service:'PStudio Cloud',time:now()},200,ch);if(!url.pathname.startsWith('/v1/'))return out({error:'NOT_FOUND'},404,ch);const origin=req.headers.get('Origin');if(origin&&!ch['access-control-allow-origin'])return out({error:'ORIGIN_NOT_ALLOWED'},403,ch);
 if(url.pathname==='/v1/auth/providers'&&req.method==='GET')return out({providers:Object.keys(OAUTH_PROVIDERS).filter(p=>{const c=OAUTH_PROVIDERS[p];return !!env[c.client]&&!!env[c.secret];})},200,ch);
 const oauthMatch=url.pathname.match(/^\/v1\/auth\/oauth\/(google|x|github|discord)(?:\/(callback))?$/);
-if(oauthMatch&&req.method==='GET'){const provider=oauthMatch[1];if(oauthMatch[2]){try{return await oauthCallback(provider,url,env);}catch(error){const destination=(env.ALLOWED_ORIGINS||'').split(',')[0]||'https://pstudio.onrender.com';const message=String(error?.message||'');const reason=message.includes('OAUTH_TOKEN_EXCHANGE_FAILED')?'token_exchange_failed':message.includes('OAUTH_PROFILE_FAILED')?'profile_failed':'database_error';return Response.redirect(destination+'/?pstudio_oauth=failed&provider='+encodeURIComponent(provider)+'&oauth_error='+reason,302);}}return await oauthStart(provider,url,env);}
+if(oauthMatch&&req.method==='GET'){const provider=oauthMatch[1];if(oauthMatch[2]){try{return await oauthCallback(provider,url,env);}catch(error){const destination=(env.ALLOWED_ORIGINS||'').split(',')[0]||'https://pstudio.onrender.com';const message=String(error?.message||'');const tokenFailure=message.match(/^OAUTH_TOKEN_EXCHANGE_FAILED(?::([a-z_]+))?$/);const reason=tokenFailure?(tokenFailure[1]||'provider_rejected'):message.includes('OAUTH_PROFILE_FAILED')?'profile_failed':'database_error';return Response.redirect(destination+'/?pstudio_oauth=failed&provider='+encodeURIComponent(provider)+'&oauth_error='+reason,302);}}return await oauthStart(provider,url,env);}
 if(url.pathname==='/v1/auth/oauth/exchange'&&req.method==='POST'){
  const origin=req.headers.get('Origin')||'';
  const allowed=(env.ALLOWED_ORIGINS||'').split(',').map(x=>x.trim()).filter(Boolean);
