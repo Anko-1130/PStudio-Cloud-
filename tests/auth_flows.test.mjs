@@ -71,6 +71,16 @@ test('concurrent duplicate email registration returns ACCOUNT_EXISTS instead of 
   assert.ok(source.includes("return out({error:'ACCOUNT_EXISTS'},409,ch)"));
 });
 
+test('Cloud projects and binary assets have server-enforced account quotas', () => {
+  assert.ok(source.includes('CLOUD_ASSET_ACCOUNT_LIMIT=180*1024*1024'));
+  assert.ok(source.includes('CLOUD_PROJECT_ACCOUNT_LIMIT=20'));
+  assert.ok(source.includes("SELECT COUNT(*) AS total FROM projects WHERE user_id=?"));
+  assert.ok(source.includes("PROJECT_LIMIT_REACHED"));
+  assert.ok(source.includes("SELECT COALESCE(SUM(total_size),0) AS bytes FROM cloud_assets WHERE user_id=?"));
+  assert.ok(source.includes("CLOUD_STORAGE_LIMIT"));
+  assert.ok(source.includes('used-replacing+size>CLOUD_ASSET_ACCOUNT_LIMIT'));
+});
+
 test('asset manifests and chunks are size-bounded and upload-rate-limited per account', () => {
   const manifest = "if(!indexText&&req.method==='PUT')";
   const chunk = "if(req.method==='PUT'){const expected=i===asset.chunk_count-1";
