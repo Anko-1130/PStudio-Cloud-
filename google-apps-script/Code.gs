@@ -45,7 +45,7 @@ function doPost(e) {
       '',
       'このリンクは1時間で期限切れになります。',
       '心当たりがない場合は、このメールを破棄してください。'
-    ].join('\\n');
+    ].join('\n');
     const htmlBody = '<!doctype html><html lang="ja"><meta charset="utf-8">' +
       '<meta name="viewport" content="width=device-width">' +
       '<body style="margin:0;background:#0b0d12;color:#eef0f6;font-family:Arial,sans-serif;padding:32px 16px">' +
