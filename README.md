@@ -3,7 +3,7 @@
 Independent account and cloud-save API for PStudio. Runtime: Cloudflare Workers; structured project data and binary asset chunks: Cloudflare D1. This configuration does not require R2.
 
 ## Implemented API
-- Email/password registration and one-hour email verification.
+- Email/password registration, branded Japanese verification emails, one-hour verification links, and rate-limited verification-email resend.
 - PBKDF2-SHA-256 password hashing with per-user salt.
 - HttpOnly secure session cookie, hashed session token, CSRF token and exact-origin allowlist.
 - User-scoped project CRUD with optimistic revision checks.
