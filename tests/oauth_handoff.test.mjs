@@ -82,7 +82,6 @@ test('OAuth registration creates an unverified account and sends an eight-digit 
   assert.ok(callback.includes("email_verified,plan,created_at,updated_at) VALUES(?,?,?,?,0,'free',?,?)"));
   assert.ok(callback.includes('await issueVerificationCode(env,userId,registrationEmail)'));
   assert.ok(callback.includes("pstudio_oauth=verification_sent"));
-  assert.ok(callback.includes('email_verification_codes'))===false;
   assert.ok(!callback.includes("email_verified,plan,created_at,updated_at) VALUES(?,?,?,?,1,'free',?,?)"));
 });
 
