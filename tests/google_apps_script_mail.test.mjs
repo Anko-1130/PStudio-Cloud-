@@ -8,19 +8,23 @@ const gas = readFileSync(new URL('../google-apps-script/Code.gs', import.meta.ur
 test('Worker email delivery uses the configured Apps Script endpoint and shared secret', () => {
   assert.ok(worker.includes('env.GAS_MAIL_URL'));
   assert.ok(worker.includes('env.GAS_MAIL_SECRET'));
-  assert.ok(worker.includes('verificationUrl:link'));
-  assert.equal(worker.split('https://pstudio-engine.abrdns.com/cloud-api/v1/auth/verify?token=').length - 1, 4);
+  assert.ok(worker.includes('verificationCode:code'));
+  assert.ok(worker.includes('await mail(env,email,code)'));
   assert.ok(worker.includes("result?.error==='DAILY_QUOTA_EXCEEDED'"));
+  assert.ok(!worker.includes('verificationUrl:link'));
   assert.ok(!worker.includes('api.resend.com/emails'));
   assert.ok(!worker.includes('RESEND_API_KEY'));
 });
 
-test('Apps Script sender authenticates requests and only sends PStudio verification links', () => {
+test('Apps Script sender authenticates requests and only sends eight-digit PStudio codes', () => {
   assert.ok(gas.includes("getProperty('PSTUDIO_MAIL_SECRET')"));
   assert.ok(gas.includes('constantTimeEqual_'));
-  assert.ok(gas.includes('pstudio-engine\\.abrdns\\.com'));
-  assert.ok(gas.includes('cloud-api\\/v1\\/auth\\/verify\\?token='));
+  assert.ok(gas.includes('payload.verificationCode'));
+  assert.ok(gas.includes('verificationCode'));
+  assert.ok(gas.includes('PStudio | メールアドレス確認コード'));
+  assert.ok(gas.includes('PStudio Account Security'));
   assert.ok(gas.includes('MailApp.getRemainingDailyQuota()'));
   assert.ok(gas.includes('MailApp.sendEmail({ to: to'));
   assert.ok(gas.includes("error: 'DAILY_QUOTA_EXCEEDED'"));
+  assert.ok(!gas.includes('verificationUrl'));
 });
