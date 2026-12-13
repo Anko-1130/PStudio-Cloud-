@@ -1,0 +1,41 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const source = readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
+const migration = readFileSync(new URL('../migrations/0004_oauth_login_codes.sql', import.meta.url), 'utf8');
+
+test('session cookie is first-party compatible and remains HttpOnly/Secure', () => {
+  assert.match(source, /HttpOnly; Secure; SameSite=Lax/);
+  assert.doesNotMatch(source, /SameSite=None/);
+});
+
+test('OAuth callback creates a hashed, short-lived one-time handoff code in the URL fragment', () => {
+  assert.ok(source.includes('INSERT INTO oauth_login_codes(code_hash,user_id,return_origin,expires_at,created_at)'));
+  assert.ok(source.includes('await hash(loginCode)'));
+  assert.ok(source.includes('now()+120'));
+  assert.ok(source.includes('#pstudio_oauth_code='));
+  assert.ok(source.includes('DELETE FROM oauth_login_codes WHERE expires_at<?'));
+  const callback = source.slice(source.indexOf('async function oauthCallback'), source.indexOf('export default'));
+  assert.ok(callback.indexOf('INSERT INTO oauth_login_codes') < callback.indexOf('DELETE FROM oauth_states'));
+  assert.ok(source.includes('SELECT return_origin FROM oauth_states WHERE state_hash=? AND expires_at>=?'));
+  assert.ok(!source.includes("location:destination+'/?pstudio_oauth=success'"));
+});
+
+test('OAuth handoff exchange validates origin and consumes the code once', () => {
+  assert.ok(source.includes("if(url.pathname==='/v1/auth/oauth/exchange'&&req.method==='POST')"));
+  assert.ok(source.includes('row.return_origin!==origin'));
+  assert.ok(source.includes('DELETE FROM oauth_login_codes WHERE code_hash=? AND return_origin=? AND expires_at>=?'));
+  assert.ok(source.includes('if(!consumed.meta?.changes)'));
+  assert.ok(source.includes("'set-cookie':cookie(s.token,2592000)"));
+  for (const code of ['client_credentials_invalid','redirect_uri_mismatch','authorization_code_invalid','provider_rejected']) {
+    assert.ok(source.includes(code), 'missing safe provider error map ' + code);
+  }
+});
+
+test('OAuth handoff migration stores only a code hash and expires old codes', () => {
+  assert.ok(migration.includes('code_hash TEXT PRIMARY KEY'));
+  assert.ok(migration.includes('user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE'));
+  assert.ok(migration.includes('expires_at INTEGER NOT NULL'));
+  assert.ok(migration.includes('oauth_login_codes_expiry_idx'));
+});
