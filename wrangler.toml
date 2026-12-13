@@ -5,14 +5,10 @@ workers_dev = true
 
 [vars]
 ALLOWED_ORIGINS = "https://pstudio-engine.abrdns.com,https://pstudio.onrender.com"
-PUBLIC_API_ORIGIN = "https://pstudio-cloud.<your-subdomain>.workers.dev"
+PUBLIC_API_ORIGIN = "https://pstudio-cloud.YOUR-SUBDOMAIN.workers.dev"
 
 [[d1_databases]]
 binding = "DB"
 database_name = "pstudio-db"
 database_id = "bca9f857-f9d0-40aa-9245-2e8d1e52b698"
 migrations_dir = "migrations"
-
-[[r2_buckets]]
-binding = "ASSETS"
-bucket_name = "pstudio-cloud-assets"
