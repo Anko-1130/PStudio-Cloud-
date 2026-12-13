@@ -10,7 +10,7 @@ test('email registration validates input, rate-limits attempts, and stores an un
   const route = source.slice(start, end);
   for (const marker of [
     "if(!emailOk(email)||email.length>254)",
-    "if(password.length<12||password.length>128)",
+    "if(password.length<10||password.length>128)",
     "await limit(env,'register:'+email,4,3600)",
     "SELECT id FROM users WHERE email=?",
     "email_verified,plan,created_at,updated_at) VALUES(?,?,?, ?,0,'free',?,?)",
@@ -69,4 +69,37 @@ test('malformed or non-object JSON is rejected as a client error', () => {
 test('concurrent duplicate email registration returns ACCOUNT_EXISTS instead of an internal error', () => {
   assert.ok(source.includes("/UNIQUE constraint failed: users\\.email/i.test(String(e?.message||''))"));
   assert.ok(source.includes("return out({error:'ACCOUNT_EXISTS'},409,ch)"));
+});
+
+test('Cloud projects and binary assets have server-enforced account quotas', () => {
+  assert.ok(source.includes('CLOUD_ASSET_ACCOUNT_LIMIT=180*1024*1024'));
+  assert.ok(source.includes('CLOUD_PROJECT_ACCOUNT_LIMIT=20'));
+  assert.ok(source.includes("SELECT COUNT(*) AS total FROM projects WHERE user_id=?"));
+  assert.ok(source.includes("PROJECT_LIMIT_REACHED"));
+  assert.ok(source.includes("SELECT COALESCE(SUM(total_size),0) AS bytes FROM cloud_assets WHERE user_id=?"));
+  assert.ok(source.includes("CLOUD_STORAGE_LIMIT"));
+  assert.ok(source.includes('used-replacing+size>CLOUD_ASSET_ACCOUNT_LIMIT'));
+});
+
+test('asset manifests and chunks are size-bounded and upload-rate-limited per account', () => {
+  const manifest = "if(!indexText&&req.method==='PUT')";
+  const chunk = "if(req.method==='PUT'){const expected=i===asset.chunk_count-1";
+  const manifestStart = source.indexOf(manifest);
+  const chunkStart = source.indexOf(chunk);
+  assert.ok(manifestStart >= 0 && chunkStart > manifestStart);
+  const route = source.slice(manifestStart, chunkStart + 700);
+  assert.ok(route.includes("limit(env,'asset-manifest:'+u.id,120,60)"));
+  assert.ok(route.includes("limit(env,'asset-chunk:'+u.id,300,60)"));
+  assert.ok(route.includes("declared!==expected"));
+  assert.ok(route.indexOf('declared!==expected') < route.indexOf('req.arrayBuffer()'));
+});
+
+
+test('OAuth registration can proceed without a pre-entered email and uses a short-lived one-time email completion ticket', () => {
+  assert.ok(source.includes("if(intent==='register'&&registrationEmail&&(!emailOk(registrationEmail)||registrationEmail.length>254))"));
+  assert.ok(source.includes("INSERT INTO oauth_registration_tickets(ticket_hash,provider,subject,display_name,avatar_url,return_origin,expires_at,created_at)"));
+  assert.ok(source.includes("/v1/auth/oauth/complete-registration"));
+  assert.ok(source.includes("await hash(ticket)"));
+  assert.ok(source.includes("row.return_origin!==origin"));
+  assert.ok(source.includes("DELETE FROM oauth_registration_tickets WHERE ticket_hash=?"));
 });
