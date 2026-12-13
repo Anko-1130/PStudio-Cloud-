@@ -15,13 +15,13 @@ function doPost(e) {
   try {
     const expected = PropertiesService.getScriptProperties().getProperty('PSTUDIO_MAIL_SECRET') || '';
     const payload = JSON.parse((e && e.postData && e.postData.contents) || '{}');
-    if (!expected || !constantTimeEqual_(String(payload.secret || ''), expected)) {
+    if (expected.length < 32 || !constantTimeEqual_(String(payload.secret || ''), expected)) {
       return json_({ ok: false, error: 'UNAUTHORIZED' });
     }
 
     const to = String(payload.to || '').trim();
     const verificationUrl = String(payload.verificationUrl || '');
-    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(to) || to.length > 254) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to) || to.length > 254) {
       return json_({ ok: false, error: 'INVALID_RECIPIENT' });
     }
 
