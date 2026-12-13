@@ -56,7 +56,7 @@ async function oauthStart(provider,url,env){
  const allowed=(env.ALLOWED_ORIGINS||'').split(',').map(x=>x.trim());
  const destination=allowed.includes(returnOrigin)?returnOrigin:allowed[0];
  if(!cfg||!env[cfg.client]||!env[cfg.secret])return Response.redirect(destination+'/?pstudio_oauth=not_configured&provider='+encodeURIComponent(provider),302);
- if(intent==='register'&&(!emailOk(registrationEmail)||registrationEmail.length>254))return Response.redirect(destination+'/?pstudio_oauth=failed&provider='+encodeURIComponent(provider)+'&intent=register&oauth_error=registration_email_required',302);
+ if(intent==='register'&&registrationEmail&&(!emailOk(registrationEmail)||registrationEmail.length>254))return Response.redirect(destination+'/?pstudio_oauth=failed&provider='+encodeURIComponent(provider)+'&intent=register&oauth_error=invalid_email',302);
  await env.DB.prepare('DELETE FROM oauth_states WHERE expires_at<?').bind(now()).run();
  const state=b64(bytes(32)),verifier=b64(bytes(48)),challenge=b64(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(verifier))));
 
@@ -91,7 +91,13 @@ async function oauthCallback(provider,url,env){
   if(!linked.email_verified)throw Error('OAUTH_EMAIL_NOT_VERIFIED');
   await env.DB.prepare('UPDATE oauth_identities SET email=?,display_name=?,avatar_url=?,updated_at=? WHERE provider=? AND subject=?').bind(profile.email||null,profile.displayName||null,profile.avatarUrl||null,now(),provider,profile.subject).run();
  }else{
-  const registrationEmail=String(row.registration_email||'').trim().toLowerCase();
+  const registrationEmail=String(profile.email||row.registration_email||'').trim().toLowerCase();
+  if(!registrationEmail){
+   const ticket=b64(bytes(32));
+   await env.DB.prepare('INSERT INTO oauth_registration_tickets(ticket_hash,provider,subject,display_name,avatar_url,return_origin,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?)').bind(await hash(ticket),provider,profile.subject,profile.displayName||null,profile.avatarUrl||null,destination,now()+600,now()).run();
+   await env.DB.prepare('DELETE FROM oauth_states WHERE state_hash=?').bind(await hash(state)).run();
+   return Response.redirect(destination+'/?pstudio_oauth=email_required&provider='+encodeURIComponent(provider)+'&ticket='+encodeURIComponent(ticket),302);
+  }
   if(!emailOk(registrationEmail)||registrationEmail.length>254)throw Error('OAUTH_REGISTRATION_EMAIL_REQUIRED');
   const existing=await env.DB.prepare('SELECT id FROM users WHERE email=? AND id<>?').bind(registrationEmail,userId||'').first();
   if(existing)throw Error('OAUTH_EMAIL_EXISTS');
@@ -151,13 +157,33 @@ if(url.pathname==='/v1/auth/oauth/exchange'&&req.method==='POST'){
  const s=await session(account.id,env);
  return out({ok:true,user:{id:account.id,email:account.email,plan:account.plan},csrfToken:s.csrf},200,{...ch,'set-cookie':cookie(s.token,2592000)});
 }
+if(url.pathname==='/v1/auth/oauth/complete-registration'&&req.method==='POST'){
+ const d=await body(req,4096),ticket=String(d.ticket||''),email=String(d.email||'').trim().toLowerCase();
+ if(!/^[A-Za-z0-9_-]{32,100}$/.test(ticket))return out({error:'OAUTH_TICKET_INVALID'},400,ch);
+ if(!emailOk(email)||email.length>254)return out({error:'INVALID_EMAIL'},400,ch);
+ const origin=req.headers.get('Origin')||'';
+ const row=await env.DB.prepare('SELECT provider,subject,display_name,avatar_url,return_origin FROM oauth_registration_tickets WHERE ticket_hash=? AND expires_at>=?').bind(await hash(ticket),now()).first();
+ if(!row||row.return_origin!==origin)return out({error:'OAUTH_TICKET_INVALID'},401,ch);
+ await limit(env,'oauth-registration:'+email,4,3600);
+ if(await env.DB.prepare('SELECT id FROM users WHERE email=?').bind(email).first())return out({error:'ACCOUNT_EXISTS'},409,ch);
+ const userId=crypto.randomUUID(),created=now(),verifyToken=b64(bytes(32)),randomPassword=b64(bytes(48)),p=await passHash(randomPassword);
+ await env.DB.batch([
+  env.DB.prepare("INSERT INTO users(id,email,password_hash,password_salt,email_verified,plan,created_at,updated_at) VALUES(?,?,?, ?,0,'free',?,?)").bind(userId,email,p.hash,p.salt,created,created),
+  env.DB.prepare('INSERT INTO email_verifications(id,user_id,token_hash,expires_at,created_at) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),userId,await hash(verifyToken),created+3600,created),
+  env.DB.prepare('INSERT INTO oauth_identities(id,provider,subject,user_id,email,display_name,avatar_url,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),row.provider,row.subject,userId,email,row.display_name,row.avatar_url,created,created),
+  env.DB.prepare('DELETE FROM oauth_registration_tickets WHERE ticket_hash=?').bind(await hash(ticket))
+ ]);
+ try{await mail(env,email,'https://pstudio-engine.abrdns.com/cloud-api/v1/auth/verify?token='+encodeURIComponent(verifyToken));}
+ catch(error){try{await env.DB.prepare('DELETE FROM users WHERE id=?').bind(userId).run();}catch(cleanupError){console.error('[PStudio Cloud] OAuth completion rollback failed: '+String(cleanupError?.message||cleanupError));}throw error;}
+ return out({ok:true,message:'Verification email sent.'},201,ch);
+}
 if(url.pathname==='/v1/auth/register'&&req.method==='POST'){
  let stage='REGISTER_REQUEST';
  let createdUserId='';
  try{
   const d=await body(req),email=String(d.email||'').trim().toLowerCase(),password=String(d.password||'');
   if(!emailOk(email)||email.length>254)return out({error:'INVALID_EMAIL'},400,ch);
-  if(password.length<12||password.length>128)return out({error:'PASSWORD_POLICY'},400,ch);
+  if(password.length<10||password.length>128)return out({error:'PASSWORD_POLICY'},400,ch);
   stage='REGISTER_RATE_LIMIT';
   await limit(env,'register:'+email,4,3600);
   stage='REGISTER_ACCOUNT_CHECK';
