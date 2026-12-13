@@ -64,3 +64,8 @@ test('OAuth completion redirects preserve the selected account mode', () => {
   assert.ok(source.includes("SELECT return_origin,intent FROM oauth_states WHERE state_hash=?"));
   assert.ok(source.includes("&intent='+encodeURIComponent(intent)+'&oauth_error='+reason"));
 });
+
+test('OAuth callback failure preserves mode and safely defaults invalid state', () => {
+  assert.ok(source.includes("encodeURIComponent(row?.intent||'login')+'&oauth_error='+reason"));
+  assert.ok(source.includes("encodeURIComponent(intent)+'&oauth_error='+reason"));
+});
