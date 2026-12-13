@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { pbkdf2Sync } from 'node:crypto';
+import { passHash } from '../src/index.js';
 
 const source = readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
 
@@ -102,4 +104,26 @@ test('OAuth registration can proceed without a pre-entered email and uses a shor
   assert.ok(source.includes("await hash(ticket)"));
   assert.ok(source.includes("row.return_origin!==origin"));
   assert.ok(source.includes("DELETE FROM oauth_registration_tickets WHERE ticket_hash=?"));
+});
+
+
+test('password hashing uses Node crypto PBKDF2 at 310000 iterations, compatible with Workers runtime', async () => {
+  const password = 'PStudio-Example-Password-2026';
+  const salt = '00112233445566778899aabbccddeeff';
+  const actual = await passHash(password, salt);
+  const expected = pbkdf2Sync(password, Buffer.from(salt, 'hex'), 310000, 32, 'sha256').toString('hex');
+  assert.equal(actual.salt, salt);
+  assert.equal(actual.hash, expected);
+  assert.equal(actual.hash.length, 64);
+  assert.ok(source.includes("import { pbkdf2 as nodePbkdf2 } from 'node:crypto';"));
+  assert.ok(!source.includes("iterations:310000,hash:'SHA-256'"));
+});
+
+test('password hash generation is deterministic for a supplied salt and changes with the password', async () => {
+  const salt = 'ffeeddccbbaa99887766554433221100';
+  const first = await passHash('first-secure-password', salt);
+  const same = await passHash('first-secure-password', salt);
+  const different = await passHash('second-secure-password', salt);
+  assert.equal(first.hash, same.hash);
+  assert.notEqual(first.hash, different.hash);
 });
