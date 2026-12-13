@@ -1,8 +1,9 @@
-import { pbkdf2 as nodePbkdf2 } from 'node:crypto';
 const enc = new TextEncoder();
 const now = () => Math.floor(Date.now()/1000);
 const CLOUD_ASSET_ACCOUNT_LIMIT=180*1024*1024;
 const CLOUD_PROJECT_ACCOUNT_LIMIT=20;
+const CLOUDFLARE_PBKDF2_MAX_ITERATIONS = 100_000;
+const PASSWORD_HASH_ITERATIONS = 100_000;
 const bytes = (n=32) => crypto.getRandomValues(new Uint8Array(n));
 const hex = b => [...b].map(x=>x.toString(16).padStart(2,'0')).join('');
 const b64 = b => btoa(String.fromCharCode(...b)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
@@ -13,7 +14,15 @@ const clearCookie = 'ps_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Ag
 const emailOk = s => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
 function cors(req,env){const origin=req.headers.get('Origin');const allowed=(env.ALLOWED_ORIGINS||'').split(',').map(x=>x.trim());return origin&&allowed.includes(origin)?{'access-control-allow-origin':origin,'access-control-allow-credentials':'true','access-control-allow-headers':'content-type,x-csrf-token','access-control-allow-methods':'GET,POST,PUT,DELETE,OPTIONS','vary':'Origin'}:{ };}
 async function body(req,max=65536){const s=await req.text();if(enc.encode(s).length>max)throw Error('PAYLOAD_TOO_LARGE');let value;try{value=JSON.parse(s||'{}');}catch(_){throw Error('INVALID_JSON');}if(!value||typeof value!=='object'||Array.isArray(value))throw Error('INVALID_JSON');return value;}
-export async function passHash(password,saltHex){const salt=saltHex?Uint8Array.from(saltHex.match(/../g).map(x=>parseInt(x,16))):bytes(16);const derived=await new Promise((resolve,reject)=>nodePbkdf2(enc.encode(password),salt,310000,32,'sha256',(error,key)=>error?reject(error):resolve(key)));return {salt:hex(salt),hash:hex(new Uint8Array(derived))};}
+export async function passHash(password,saltHex){
+ if(PASSWORD_HASH_ITERATIONS>CLOUDFLARE_PBKDF2_MAX_ITERATIONS)throw new Error('PASSWORD_HASH_ITERATION_LIMIT');
+ const salt=saltHex?Uint8Array.from(saltHex.match(/../g).map(x=>parseInt(x,16))):bytes(16);
+ const key=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits']);
+ const bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt,iterations:PASSWORD_HASH_ITERATIONS,hash:'SHA-256'},key,256);
+ return {salt:hex(salt),hash:hex(new Uint8Array(bits))};
+}
+// OAuth-only accounts have no user-selected password. Store an unguessable placeholder instead of hashing a throwaway password.
+const oauthPasswordPlaceholder=()=>({salt:hex(bytes(16)),hash:hex(bytes(32))});
 async function mail(env,to,link){if(!env.GAS_MAIL_URL||!env.GAS_MAIL_SECRET)throw Error('EMAIL_PROVIDER_NOT_CONFIGURED');const r=await fetch(env.GAS_MAIL_URL,{method:'POST',redirect:'follow',headers:{'content-type':'application/json'},body:JSON.stringify({secret:env.GAS_MAIL_SECRET,to,verificationUrl:link})});if(!r.ok)throw Error('EMAIL_DELIVERY_FAILED');const result=await r.json().catch(()=>null);if(!result?.ok)throw Error(result?.error==='DAILY_QUOTA_EXCEEDED'?'EMAIL_QUOTA_EXCEEDED':'EMAIL_DELIVERY_FAILED');}
 async function limit(env,key,max,seconds){const bucket=Math.floor(now()/seconds),id=key+':'+bucket;await env.DB.prepare('INSERT INTO rate_limits(id,count,expires_at) VALUES(?,1,?) ON CONFLICT(id) DO UPDATE SET count=count+1').bind(id,(bucket+1)*seconds).run();const row=await env.DB.prepare('SELECT count FROM rate_limits WHERE id=?').bind(id).first();if(row.count>max)throw Error('RATE_LIMITED');}
 async function userFor(req,env){const raw=(req.headers.get('Cookie')||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('ps_session='))?.slice(11);if(!raw)return null;const row=await env.DB.prepare("SELECT u.id,u.email,u.email_verified,u.plan,s.csrf_token,s.expires_at,(SELECT oi.display_name FROM oauth_identities oi WHERE oi.user_id=u.id ORDER BY oi.updated_at DESC LIMIT 1) AS display_name,(SELECT oi.avatar_url FROM oauth_identities oi WHERE oi.user_id=u.id ORDER BY oi.updated_at DESC LIMIT 1) AS avatar_url FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?").bind(await hash(raw)).first();return row&&row.expires_at>=now()&&row.email_verified?row:null;}
@@ -116,7 +125,7 @@ async function oauthCallback(provider,url,env){let stage='OAUTH_STATE_LOOKUP';tr
    ]);
   }else{
    userId=crypto.randomUUID();
-   stage='OAUTH_PASSWORD_HASH';const randomPassword=b64(bytes(48)),p=await passHash(randomPassword);
+   const p=oauthPasswordPlaceholder();
    stage='OAUTH_ACCOUNT_BATCH';await env.DB.batch([
     env.DB.prepare("INSERT INTO users(id,email,password_hash,password_salt,email_verified,plan,created_at,updated_at) VALUES(?,?,?,?,0,'free',?,?)").bind(userId,registrationEmail,p.hash,p.salt,created,created),
     env.DB.prepare('INSERT INTO email_verifications(id,user_id,token_hash,expires_at,created_at) VALUES(?,?,?,?,?)').bind(verificationId,userId,await hash(token),created+3600,created),
@@ -170,7 +179,7 @@ if(url.pathname==='/v1/auth/oauth/complete-registration'&&req.method==='POST'){
  if(!row||row.return_origin!==origin)return out({error:'OAUTH_TICKET_INVALID'},401,ch);
  await limit(env,'oauth-registration:'+email,4,3600);
  if(await env.DB.prepare('SELECT id FROM users WHERE email=?').bind(email).first())return out({error:'ACCOUNT_EXISTS'},409,ch);
- const userId=crypto.randomUUID(),created=now(),verifyToken=b64(bytes(32)),randomPassword=b64(bytes(48)),p=await passHash(randomPassword);
+ const userId=crypto.randomUUID(),created=now(),verifyToken=b64(bytes(32)),p=oauthPasswordPlaceholder();
  await env.DB.batch([
   env.DB.prepare("INSERT INTO users(id,email,password_hash,password_salt,email_verified,plan,created_at,updated_at) VALUES(?,?,?, ?,0,'free',?,?)").bind(userId,email,p.hash,p.salt,created,created),
   env.DB.prepare('INSERT INTO email_verifications(id,user_id,token_hash,expires_at,created_at) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),userId,await hash(verifyToken),created+3600,created),
