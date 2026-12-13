@@ -3,7 +3,7 @@
 Independent account and cloud-save API for PStudio. Runtime: Cloudflare Workers; structured project data and binary asset chunks: Cloudflare D1. This configuration does not require R2.
 
 ## Implemented API
-- Email/password registration, branded Japanese verification emails, one-hour verification links, and rate-limited verification-email resend.
+- Email/password registration, branded Japanese verification emails via Google Apps Script MailApp, one-hour verification links, and rate-limited verification-email resend.
 - OAuth sign-in with Google, X, GitHub, and Discord using state validation, PKCE, short-lived one-time state records, provider identity linking, and a one-time browser session handoff.
 - PBKDF2-SHA-256 password hashing with per-user salt.
 - HttpOnly secure session cookie, hashed session token, CSRF token and exact-origin allowlist.
@@ -15,13 +15,13 @@ Independent account and cloud-save API for PStudio. Runtime: Cloudflare Workers;
 Cloudflare's current D1 Free limits include 500 MB per database, 5 GB total D1 storage per account, 5 million rows read/day, 100,000 rows written/day, and a 2,000,000-byte maximum BLOB/row size. Asset chunking stays below the per-row limit. These are service quotas, not a promise of unlimited storage or permanent availability. The API must report quota errors without pretending a save succeeded.
 
 ## Not production-ready yet
-Password recovery, account export/deletion UI, editor integration, local-data migration, automated backups/restore drills, and production security/load tests remain outstanding. Email verification also requires a configured email sender and verified sender domain. Do not switch PStudio to cloud-only saves until upload, read-back, offline behavior, conflict handling and recovery have been tested. Keep local data intact.
+Password recovery, account export/deletion UI, editor integration, local-data migration, automated backups/restore drills, and production security/load tests remain outstanding. Email verification requires a configured Google Apps Script mail sender. It uses the deploying Google account's MailApp quota and is a low-volume bridge, not a high-volume transactional email provider. Do not switch PStudio to cloud-only saves until upload, read-back, offline behavior, conflict handling and recovery have been tested. Keep local data intact.
 
 ## Setup
 1. Install Node.js and run `npm install`.
 2. The D1 database `pstudio-db` is already provisioned; its ID is configured in `wrangler.toml`.
 3. Apply schema with `npm run db:migrate:remote`.
-4. Configure `RESEND_API_KEY` and `MAIL_FROM` as Worker secrets only after the sender service/domain is ready.
+4. Configure the Google Apps Script mail sender in `google-apps-script/Code.gs`. Deploy it as a web app executing as the deploying account, with anonymous access enabled. In Apps Script Project Settings > Script Properties, set `PSTUDIO_MAIL_SECRET` to a long random secret. Configure the Worker secrets `GAS_MAIL_URL` (the deployed `/exec` URL) and `GAS_MAIL_SECRET` (the exact same secret). Never commit or paste the secret into chat.
 5. Configure provider OAuth secrets as Worker secrets: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `X_CLIENT_ID`, `X_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `DISCORD_CLIENT_ID`, and `DISCORD_CLIENT_SECRET`. Register provider callback URLs on the PStudio origin (never the `workers.dev` hostname): `https://pstudio-engine.abrdns.com/cloud-api/v1/auth/oauth/google/callback`, `https://pstudio-engine.abrdns.com/cloud-api/v1/auth/oauth/github/callback`, `https://pstudio-engine.abrdns.com/cloud-api/v1/auth/oauth/x/callback`, and `https://pstudio-engine.abrdns.com/cloud-api/v1/auth/oauth/discord/callback`. PStudio's `/cloud-api` route forwards callbacks server-to-server to the Worker.
 6. Verify the exact `PUBLIC_API_ORIGIN` and `ALLOWED_ORIGINS`.
 7. Deploy with `npm run deploy`; check `/health`.
