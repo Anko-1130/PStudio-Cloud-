@@ -24,6 +24,9 @@ test('OAuth handoff exchange validates origin and consumes the code once', () =>
   assert.ok(source.includes('DELETE FROM oauth_login_codes WHERE code_hash=? AND return_origin=? AND expires_at>=?'));
   assert.ok(source.includes('if(!consumed.meta?.changes)'));
   assert.ok(source.includes("'set-cookie':cookie(s.token,2592000)"));
+  for (const code of ['client_credentials_invalid','redirect_uri_mismatch','authorization_code_invalid','provider_rejected']) {
+    assert.ok(source.includes(code), 'missing safe provider error map ' + code);
+  }
 });
 
 test('OAuth handoff migration stores only a code hash and expires old codes', () => {
