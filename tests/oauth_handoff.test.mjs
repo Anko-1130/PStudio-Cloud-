@@ -77,10 +77,10 @@ test('OAuth registration requires a user-supplied email and stores it with the s
   assert.ok(source.includes('SELECT provider,verifier,return_origin,intent,registration_email FROM oauth_states'));
 });
 
-test('OAuth registration creates an unverified account and sends the normal verification email', () => {
+test('OAuth registration creates an unverified account and sends an eight-digit verification code', () => {
   const callback = source.slice(source.indexOf('async function oauthCallback'), source.indexOf('export default'));
   assert.ok(callback.includes("email_verified,plan,created_at,updated_at) VALUES(?,?,?,?,0,'free',?,?)"));
-  assert.ok(callback.includes("await mail(env,registrationEmail,'https://pstudio-engine.abrdns.com/cloud-api/v1/auth/verify?token='"));
+  assert.ok(callback.includes('await issueVerificationCode(env,userId,registrationEmail)'));
   assert.ok(callback.includes("pstudio_oauth=verification_sent"));
   assert.ok(!callback.includes("email_verified,plan,created_at,updated_at) VALUES(?,?,?,?,1,'free',?,?)"));
 });

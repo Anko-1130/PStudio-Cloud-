@@ -20,6 +20,9 @@ jobs:
       - run: test -s migrations/0004_oauth_login_codes.sql
       - run: test -s migrations/0005_oauth_intent.sql
       - run: test -s migrations/0006_oauth_registration_email.sql
+      - run: test -s migrations/0007_oauth_registration_tickets.sql
+      - run: test -s migrations/0008_cloud_storage_quotas.sql
+      - run: test -s migrations/0009_email_verification_codes.sql
       - run: test -s google-apps-script/Code.gs
       - run: node --test tests/*.test.mjs
       - run: '! grep -R -E "ASSETS|r2_buckets|R2" src/index.js wrangler.toml'
