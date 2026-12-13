@@ -18,8 +18,8 @@ test('Worker email delivery uses the configured Apps Script endpoint and shared 
 test('Apps Script sender authenticates requests and only sends PStudio verification links', () => {
   assert.ok(gas.includes("getProperty('PSTUDIO_MAIL_SECRET')"));
   assert.ok(gas.includes('constantTimeEqual_'));
-  assert.ok(gas.includes("url.origin !== 'https://pstudio-engine.abrdns.com'"));
-  assert.ok(gas.includes("url.pathname !== '/cloud-api/v1/auth/verify'"));
+  assert.ok(gas.includes('pstudio-engine\\.abrdns\\.com'));
+  assert.ok(gas.includes('cloud-api\\/v1\\/auth\\/verify\\?token='));
   assert.ok(gas.includes('MailApp.getRemainingDailyQuota()'));
   assert.ok(gas.includes('MailApp.sendEmail({ to: to'));
   assert.ok(gas.includes("error: 'DAILY_QUOTA_EXCEEDED'"));
