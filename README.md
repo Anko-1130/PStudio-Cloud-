@@ -16,10 +16,6 @@ Cloudflare's current D1 Free limits include 500 MB per database, 5 GB total D1 s
 ## Not production-ready yet
 OAuth (Google/Discord/GitHub/X), password recovery, account export/deletion UI, editor integration, local-data migration, automated backups/restore drills, and production security/load tests remain outstanding. Email verification also requires a configured email sender and verified sender domain. Do not switch PStudio to cloud-only saves until upload, read-back, offline behavior, conflict handling and recovery have been tested. Keep local data intact.
 
-## Email sender configuration
-
-Email verification requires a configured sender provider and verified sender domain. See [docs/EMAIL_SENDER_SETUP.md](docs/EMAIL_SENDER_SETUP.md) for the administrator checklist and credential-handling requirements. Do not create provider credentials in source control or share them in chat.
-
 ## Setup
 1. Install Node.js and run `npm install`.
 2. The D1 database `pstudio-db` is already provisioned; its ID is configured in `wrangler.toml`.
