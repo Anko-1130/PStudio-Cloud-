@@ -61,8 +61,8 @@ test('verification resend is rate-limited and does not disclose account existenc
 
 
 test('malformed or non-object JSON is rejected as a client error', () => {
-  assert.ok(source.includes("catch(_){throw Error('INVALID_JSON')}"));
-  assert.ok(source.includes("if(!value||typeof value!=='object'||Array.isArray(value))throw Error('INVALID_JSON')"));
+  assert.ok(source.includes("catch(_){throw Error('INVALID_JSON');}"));
+  assert.ok(source.includes("if(!value||typeof value!=='object'||Array.isArray(value))throw Error('INVALID_JSON');"));
   assert.ok(source.includes("m==='INVALID_JSON'?400"));
 });
 
