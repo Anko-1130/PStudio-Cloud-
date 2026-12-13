@@ -71,6 +71,20 @@ test('concurrent duplicate email registration returns ACCOUNT_EXISTS instead of 
   assert.ok(source.includes("return out({error:'ACCOUNT_EXISTS'},409,ch)"));
 });
 
+test('asset manifests and chunks are size-bounded and upload-rate-limited per account', () => {
+  const manifest = "if(!indexText&&req.method==='PUT')";
+  const chunk = "if(req.method==='PUT'){const expected=i===asset.chunk_count-1";
+  const manifestStart = source.indexOf(manifest);
+  const chunkStart = source.indexOf(chunk);
+  assert.ok(manifestStart >= 0 && chunkStart > manifestStart);
+  const route = source.slice(manifestStart, chunkStart + 700);
+  assert.ok(route.includes("limit(env,'asset-manifest:'+u.id,120,60)"));
+  assert.ok(route.includes("limit(env,'asset-chunk:'+u.id,300,60)"));
+  assert.ok(route.includes("declared!==expected"));
+  assert.ok(route.indexOf('declared!==expected') < route.indexOf('req.arrayBuffer()'));
+});
+
+
 test('OAuth registration can proceed without a pre-entered email and uses a short-lived one-time email completion ticket', () => {
   assert.ok(source.includes("if(intent==='register'&&registrationEmail&&(!emailOk(registrationEmail)||registrationEmail.length>254))"));
   assert.ok(source.includes("INSERT INTO oauth_registration_tickets(ticket_hash,provider,subject,display_name,avatar_url,return_origin,expires_at,created_at)"));
