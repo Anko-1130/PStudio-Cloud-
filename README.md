@@ -4,7 +4,7 @@ Independent account and cloud-save API for PStudio. Runtime: Cloudflare Workers;
 
 ## Implemented API
 - Email/password registration, branded Japanese verification emails, one-hour verification links, and rate-limited verification-email resend.
-- OAuth sign-in with Google, X, GitHub, and Discord using state validation, PKCE, short-lived one-time state records, and provider identity linking.
+- OAuth sign-in with Google, X, GitHub, and Discord using state validation, PKCE, short-lived one-time state records, provider identity linking, and a one-time browser session handoff.
 - PBKDF2-SHA-256 password hashing with per-user salt.
 - HttpOnly secure session cookie, hashed session token, CSRF token and exact-origin allowlist.
 - User-scoped project CRUD with optimistic revision checks.
@@ -33,7 +33,10 @@ Never commit credentials or paste them into chat. D1 supports point-in-time reco
 - `GET /v1/auth/verify?token=...`
 - `POST /v1/auth/login` `{email,password}`
 - `GET /v1/auth/oauth/{google|x|github|discord}` (start OAuth)
-- `GET /v1/auth/oauth/{google|x|github|discord}/callback` (provider callback)
+- `GET /v1/auth/oauth/{google|x|github|discord}/callback` (provider callback; returns a short-lived code in the app URL fragment)
+- `POST /v1/auth/oauth/exchange` `{code}` (one-time, origin-bound session exchange; use through PStudio's same-origin `/cloud-api` proxy)
+
+The browser must call Cloud through PStudio's `/cloud-api` same-origin proxy. The proxy forwards the Worker Set-Cookie response to the PStudio origin, so the session remains first-party and does not depend on third-party cookies. OAuth callback codes expire after two minutes, are stored hashed, are bound to the exact allowlisted return origin, and can be redeemed once. Session cookies use `HttpOnly`, `Secure`, and `SameSite=Lax`.
 - `GET /v1/auth/providers` (returns only OAuth providers with both Worker secrets configured)
 - `GET /v1/auth/me`
 - `POST /v1/auth/logout` (CSRF required)
