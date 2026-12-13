@@ -100,3 +100,11 @@ test('email verification accepts exactly eight ASCII digits', () => {
     assert.equal(isVerificationCode(value), false, 'unexpectedly accepted ' + JSON.stringify(value));
   }
 });
+
+
+test('OAuth registration relies on the users.email unique constraint, not a preflight email SELECT', () => {
+  assert.ok(!callback.includes("stage='OAUTH_EMAIL_CHECK'"));
+  assert.ok(!callback.includes("SELECT id FROM users WHERE email=? LIMIT 1"));
+  assert.ok(callback.includes("stage='OAUTH_ACCOUNT_BATCH'"));
+  assert.ok(callback.includes("throw new Error('OAUTH_EMAIL_EXISTS')"));
+});
