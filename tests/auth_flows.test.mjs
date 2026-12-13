@@ -10,7 +10,7 @@ test('email registration validates input, rate-limits attempts, and stores an un
   const route = source.slice(start, end);
   for (const marker of [
     "if(!emailOk(email)||email.length>254)",
-    "if(password.length<12||password.length>128)",
+    "if(password.length<10||password.length>128)",
     "await limit(env,'register:'+email,4,3600)",
     "SELECT id FROM users WHERE email=?",
     "email_verified,plan,created_at,updated_at) VALUES(?,?,?, ?,0,'free',?,?)",
@@ -69,4 +69,13 @@ test('malformed or non-object JSON is rejected as a client error', () => {
 test('concurrent duplicate email registration returns ACCOUNT_EXISTS instead of an internal error', () => {
   assert.ok(source.includes("/UNIQUE constraint failed: users\\.email/i.test(String(e?.message||''))"));
   assert.ok(source.includes("return out({error:'ACCOUNT_EXISTS'},409,ch)"));
+});
+
+test('OAuth registration can proceed without a pre-entered email and uses a short-lived one-time email completion ticket', () => {
+  assert.ok(source.includes("if(intent==='register'&&registrationEmail&&(!emailOk(registrationEmail)||registrationEmail.length>254))"));
+  assert.ok(source.includes("INSERT INTO oauth_registration_tickets(ticket_hash,provider,subject,display_name,avatar_url,return_origin,expires_at,created_at)"));
+  assert.ok(source.includes("/v1/auth/oauth/complete-registration"));
+  assert.ok(source.includes("await hash(ticket)"));
+  assert.ok(source.includes("row.return_origin!==origin"));
+  assert.ok(source.includes("DELETE FROM oauth_registration_tickets WHERE ticket_hash=?"));
 });
