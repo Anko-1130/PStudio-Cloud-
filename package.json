@@ -6,10 +6,9 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "db:create": "wrangler d1 create pstudio-cloud-db",
-    "db:migrate:local": "wrangler d1 migrations apply pstudio-cloud-db --local",
-    "db:migrate:remote": "wrangler d1 migrations apply pstudio-cloud-db --remote",
-    "r2:create": "wrangler r2 bucket create pstudio-cloud-assets"
+    "db:create": "wrangler d1 create pstudio-db",
+    "db:migrate:local": "wrangler d1 migrations apply pstudio-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply pstudio-db --remote"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"
