@@ -16,7 +16,7 @@ test('email registration validates input, rate-limits attempts, and stores an un
     "await limit(env,'register:'+email,4,3600)",
     "SELECT id FROM users WHERE email=?",
     "email_verified,plan,created_at,updated_at) VALUES(?,?,?, ?,0,'free',?,?)",
-    "await mail(env,email,",
+    "await issueVerificationCode(env,id,email)",
     "REGISTER_DATABASE_WRITE",
     "REGISTER_EMAIL_SEND"
   ]) assert.ok(route.includes(marker), 'missing registration guard: ' + marker);
@@ -46,10 +46,14 @@ test('session lookup checks expiry and only accepts verified accounts', () => {
   assert.ok(source.includes("await hash(raw)"));
 });
 
-test('email verification tokens are hashed and expire after one hour', () => {
-  assert.ok(source.includes("await hash(token),created+3600,created"));
-  assert.ok(source.includes("WHERE token_hash=? AND expires_at>=?"));
-  assert.ok(source.includes("DELETE FROM email_verifications WHERE user_id=?"));
+test('email verification uses hashed eight-digit codes with a ten-minute expiry and one-time consumption', () => {
+  assert.ok(source.includes('email_verification_codes(user_id,code_hash,attempts,expires_at,created_at,last_sent_at)'));
+  assert.ok(source.includes('await hash(code)'));
+  assert.ok(source.includes('created+600'));
+  assert.ok(source.includes("if(!/^\\\\d{8}$/.test(code))"));
+  assert.ok(source.includes("DELETE FROM email_verification_codes WHERE user_id=? AND code_hash=? AND expires_at>=? AND attempts<=5"));
+  assert.ok(source.includes("UPDATE email_verification_codes SET attempts=attempts+1"));
+  assert.ok(source.includes("DELETE FROM email_verification_codes WHERE user_id=?"));
 });
 
 test('verification resend is rate-limited and does not disclose account existence', () => {
@@ -106,6 +110,34 @@ test('OAuth registration can proceed without a pre-entered email and uses a shor
   assert.ok(source.includes("DELETE FROM oauth_registration_tickets WHERE ticket_hash=?"));
 });
 
+
+
+test('verification codes are sent through the branded mail gateway and never expose a verification URL', () => {
+  assert.ok(source.includes('verificationCode:code'));
+  assert.ok(source.includes("name: 'PStudio Account'")===false);
+  assert.ok(source.includes('await mail(env,email,code)'));
+  assert.ok(!source.includes('verificationUrl:link'));
+});
+
+test('verification endpoint creates a session after successful code validation', () => {
+  const start=source.indexOf("if(url.pathname==='/v1/auth/verify-code'&&req.method==='POST')");
+  const end=source.indexOf("if(url.pathname==='/v1/auth/verify'&&req.method==='GET')",start);
+  const route=source.slice(start,end);
+  assert.ok(route.includes("await limit(env,'verify-code:'+email,10,600)"));
+  assert.ok(route.includes('email_verified=1'));
+  assert.ok(route.includes("await session(user.id,env)"));
+  assert.ok(route.includes("'set-cookie':cookie(createdSession.token,2592000)"));
+  assert.ok(route.includes('INVALID_OR_EXPIRED_CODE'));
+});
+
+test('verification mail sends an eight-digit code and does not use a clickable verification link', () => {
+  const gas=readFileSync(new URL('../google-apps-script/Code.gs',import.meta.url),'utf8');
+  assert.ok(gas.includes('payload.verificationCode'));
+  assert.ok(gas.includes('/^\\\\d{8}$/'));
+  assert.ok(gas.includes('PStudio | メールアドレス確認コード'));
+  assert.ok(gas.includes('PStudio Account Security'));
+  assert.ok(!gas.includes('verificationUrl'));
+});
 
 test('password hashing stays at the Cloudflare production PBKDF2 ceiling and matches the standard vector', async () => {
   const password = 'PStudio-Example-Password-2026';
