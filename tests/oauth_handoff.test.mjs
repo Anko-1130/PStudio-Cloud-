@@ -58,3 +58,9 @@ test('OAuth login requires an existing provider identity and never auto-register
   assert.ok(callback.includes("if(userId)throw Error('OAUTH_ACCOUNT_EXISTS')"));
   assert.ok(callback.includes("if(existing)throw Error('OAUTH_EMAIL_EXISTS')"));
 });
+
+test('OAuth completion redirects preserve the selected account mode', () => {
+  assert.ok(source.includes("pstudio_oauth=exchange&intent='+encodeURIComponent(row.intent||'login')"));
+  assert.ok(source.includes("SELECT return_origin,intent FROM oauth_states WHERE state_hash=?"));
+  assert.ok(source.includes("&intent='+encodeURIComponent(intent)+'&oauth_error='+reason"));
+});
