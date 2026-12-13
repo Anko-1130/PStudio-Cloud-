@@ -67,7 +67,6 @@ async function oauthCallback(provider,url,env){
  const cfg=OAUTH_PROVIDERS[provider],state=url.searchParams.get('state')||'',code=url.searchParams.get('code')||'';
  const row=state?await env.DB.prepare('SELECT provider,verifier,return_origin FROM oauth_states WHERE state_hash=? AND expires_at>=?').bind(await hash(state),now()).first():null;
  if(!row||row.provider!==provider||!code){const destination=row?.return_origin||((env.ALLOWED_ORIGINS||'').split(',')[0]||'https://pstudio.onrender.com');const reason=url.searchParams.has('error')?'provider_denied':'invalid_state';return Response.redirect(destination+'/?pstudio_oauth=failed&provider='+encodeURIComponent(provider)+'&oauth_error='+reason,302);}
- await env.DB.prepare('DELETE FROM oauth_states WHERE state_hash=?').bind(await hash(state)).run();
  const origin=(env.PUBLIC_API_ORIGIN||url.origin).replace(/\/$/,'');
  const redirect=oauthRedirect(origin,provider);
  const tokenResponse=await fetch(cfg.token,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded',accept:'application/json'},body:formBody({grant_type:'authorization_code',code,redirect_uri:redirect,client_id:env[cfg.client],client_secret:env[cfg.secret],code_verifier:row.verifier})});
@@ -93,14 +92,16 @@ async function oauthCallback(provider,url,env){
  await env.DB.prepare('INSERT INTO oauth_identities(id,provider,subject,user_id,email,display_name,avatar_url,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(provider,subject) DO UPDATE SET user_id=excluded.user_id,email=excluded.email,display_name=excluded.display_name,avatar_url=excluded.avatar_url,updated_at=excluded.updated_at').bind(crypto.randomUUID(),provider,profile.subject,userId,profile.email||null,profile.displayName||null,profile.avatarUrl||null,now(),now()).run();
  const destination=row.return_origin||((env.ALLOWED_ORIGINS||'').split(',')[0]||'https://pstudio.onrender.com');
  const loginCode=b64(bytes(32));
+ await env.DB.prepare('DELETE FROM oauth_login_codes WHERE expires_at<?').bind(now()).run();
  await env.DB.prepare('INSERT INTO oauth_login_codes(code_hash,user_id,return_origin,expires_at,created_at) VALUES(?,?,?,?,?)').bind(await hash(loginCode),userId,destination,now()+120,now()).run();
+ await env.DB.prepare('DELETE FROM oauth_states WHERE state_hash=?').bind(await hash(state)).run();
  return Response.redirect(destination+'/?pstudio_oauth=exchange#pstudio_oauth_code='+encodeURIComponent(loginCode),302);
 }
 
 export default {async fetch(req,env){const ch=cors(req,env),url=new URL(req.url);if(req.method==='OPTIONS')return new Response(null,{status:204,headers:ch});try{if(url.pathname==='/health')return out({ok:true,service:'PStudio Cloud',time:now()},200,ch);if(!url.pathname.startsWith('/v1/'))return out({error:'NOT_FOUND'},404,ch);const origin=req.headers.get('Origin');if(origin&&!ch['access-control-allow-origin'])return out({error:'ORIGIN_NOT_ALLOWED'},403,ch);
 if(url.pathname==='/v1/auth/providers'&&req.method==='GET')return out({providers:Object.keys(OAUTH_PROVIDERS).filter(p=>{const c=OAUTH_PROVIDERS[p];return !!env[c.client]&&!!env[c.secret];})},200,ch);
 const oauthMatch=url.pathname.match(/^\/v1\/auth\/oauth\/(google|x|github|discord)(?:\/(callback))?$/);
-if(oauthMatch&&req.method==='GET'){const provider=oauthMatch[1];if(oauthMatch[2]){try{return await oauthCallback(provider,url,env);}catch(error){const destination=(env.ALLOWED_ORIGINS||'').split(',')[0]||'https://pstudio.onrender.com';const message=String(error?.message||'');const tokenFailure=message.match(/^OAUTH_TOKEN_EXCHANGE_FAILED(?::([a-z_]+))?$/);const reason=tokenFailure?(tokenFailure[1]||'provider_rejected'):message.includes('OAUTH_PROFILE_FAILED')?'profile_failed':'database_error';return Response.redirect(destination+'/?pstudio_oauth=failed&provider='+encodeURIComponent(provider)+'&oauth_error='+reason,302);}}return await oauthStart(provider,url,env);}
+if(oauthMatch&&req.method==='GET'){const provider=oauthMatch[1];if(oauthMatch[2]){try{return await oauthCallback(provider,url,env);}catch(error){let destination=(env.ALLOWED_ORIGINS||'').split(',')[0]||'https://pstudio.onrender.com';const state=url.searchParams.get('state')||'';if(state){try{const pending=await env.DB.prepare('SELECT return_origin FROM oauth_states WHERE state_hash=? AND expires_at>=?').bind(await hash(state),now()).first();if(pending?.return_origin)destination=pending.return_origin;await env.DB.prepare('DELETE FROM oauth_states WHERE state_hash=?').bind(await hash(state)).run();}catch(_){}}const message=String(error?.message||'');const tokenFailure=message.match(/^OAUTH_TOKEN_EXCHANGE_FAILED(?::([a-z_]+))?$/);const reason=tokenFailure?(tokenFailure[1]||'provider_rejected'):message.includes('OAUTH_PROFILE_FAILED')?'profile_failed':'database_error';return Response.redirect(destination+'/?pstudio_oauth=failed&provider='+encodeURIComponent(provider)+'&oauth_error='+reason,302);}}return await oauthStart(provider,url,env);}
 if(url.pathname==='/v1/auth/oauth/exchange'&&req.method==='POST'){
  const origin=req.headers.get('Origin')||'';
  const allowed=(env.ALLOWED_ORIGINS||'').split(',').map(x=>x.trim()).filter(Boolean);
