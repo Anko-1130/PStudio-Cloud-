@@ -25,10 +25,8 @@ function doPost(e) {
       return json_({ ok: false, error: 'INVALID_RECIPIENT' });
     }
 
-    const url = new URL(verificationUrl);
-    if (url.origin !== 'https://pstudio-engine.abrdns.com' ||
-        url.pathname !== '/cloud-api/v1/auth/verify' ||
-        !/^[A-Za-z0-9_-]{32,100}$/.test(url.searchParams.get('token') || '')) {
+    const verificationMatch = /^https:\/\/pstudio-engine\\.abrdns\\.com\/cloud-api\/v1\/auth\/verify\\?token=([A-Za-z0-9_-]{32,100})$/.exec(verificationUrl);
+    if (!verificationMatch) {
       return json_({ ok: false, error: 'INVALID_VERIFICATION_URL' });
     }
 
