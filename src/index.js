@@ -54,6 +54,7 @@ async function oauthStart(provider,url,env){
  const allowed=(env.ALLOWED_ORIGINS||'').split(',').map(x=>x.trim());
  const destination=allowed.includes(returnOrigin)?returnOrigin:allowed[0];
  if(!cfg||!env[cfg.client]||!env[cfg.secret])return Response.redirect(destination+'/?pstudio_oauth=not_configured&provider='+encodeURIComponent(provider),302);
+ await env.DB.prepare('DELETE FROM oauth_states WHERE expires_at<?').bind(now()).run();
  const state=b64(bytes(32)),verifier=b64(bytes(48)),challenge=b64(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(verifier))));
  const origin=(env.PUBLIC_API_ORIGIN||url.origin).replace(/\/$/,'');
  await env.DB.prepare('INSERT INTO oauth_states(state_hash,provider,verifier,return_origin,expires_at,created_at) VALUES(?,?,?,?,?,?)').bind(await hash(state),provider,verifier,destination,now()+600,now()).run();
@@ -92,6 +93,7 @@ async function oauthCallback(provider,url,env){
 }
 
 export default {async fetch(req,env){const ch=cors(req,env),url=new URL(req.url);if(req.method==='OPTIONS')return new Response(null,{status:204,headers:ch});try{if(url.pathname==='/health')return out({ok:true,service:'PStudio Cloud',time:now()},200,ch);if(!url.pathname.startsWith('/v1/'))return out({error:'NOT_FOUND'},404,ch);const origin=req.headers.get('Origin');if(origin&&!ch['access-control-allow-origin'])return out({error:'ORIGIN_NOT_ALLOWED'},403,ch);
+if(url.pathname==='/v1/auth/providers'&&req.method==='GET')return out({providers:Object.keys(OAUTH_PROVIDERS).filter(p=>{const c=OAUTH_PROVIDERS[p];return !!env[c.client]&&!!env[c.secret];})},200,ch);
 const oauthMatch=url.pathname.match(/^\/v1\/auth\/oauth\/(google|x|github|discord)(?:\/(callback))?$/);
 if(oauthMatch&&req.method==='GET'){const provider=oauthMatch[1];if(oauthMatch[2])return await oauthCallback(provider,url,env);return await oauthStart(provider,url,env);}
 if(url.pathname==='/v1/auth/register'&&req.method==='POST'){const d=await body(req),email=String(d.email||'').trim().toLowerCase(),password=String(d.password||'');if(!emailOk(email)||email.length>254)return out({error:'INVALID_EMAIL'},400,ch);if(password.length<12||password.length>128)return out({error:'PASSWORD_POLICY'},400,ch);await limit(env,'register:'+email,4,3600);if(await env.DB.prepare('SELECT id FROM users WHERE email=?').bind(email).first())return out({error:'ACCOUNT_EXISTS'},409,ch);const p=await passHash(password),id=crypto.randomUUID(),token=b64(bytes(32)),created=now();await env.DB.batch([env.DB.prepare("INSERT INTO users(id,email,password_hash,password_salt,email_verified,plan,created_at,updated_at) VALUES(?,?,?, ?,0,'free',?,?)").bind(id,email,p.hash,p.salt,created,created),env.DB.prepare('INSERT INTO email_verifications(id,user_id,token_hash,expires_at,created_at) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),id,await hash(token),created+3600,created)]);try{await mail(env,email,(env.PUBLIC_API_ORIGIN||url.origin)+'/v1/auth/verify?token='+encodeURIComponent(token));}catch(e){await env.DB.prepare('DELETE FROM users WHERE id=?').bind(id).run();throw e;}return out({ok:true,message:'Verification email sent.'},201,ch);}
