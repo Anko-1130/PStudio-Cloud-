@@ -14,7 +14,6 @@ jobs:
           node-version: 22
       - run: node --check src/index.js
       - run: node -e "JSON.parse(require('fs').readFileSync('package.json','utf8'))"
-      - run: node --check src/index.js
       - run: test -s migrations/0001_init.sql
       - run: test -s migrations/0002_d1_asset_chunks.sql
       - run: test -s migrations/0003_oauth.sql
