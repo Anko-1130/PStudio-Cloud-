@@ -4,6 +4,7 @@ Independent account and cloud-save API for PStudio. Runtime: Cloudflare Workers;
 
 ## Implemented API
 - Email/password registration, branded Japanese verification emails, one-hour verification links, and rate-limited verification-email resend.
+- OAuth sign-in with Google, X, GitHub, and Discord using state validation, PKCE, short-lived one-time state records, and provider identity linking.
 - PBKDF2-SHA-256 password hashing with per-user salt.
 - HttpOnly secure session cookie, hashed session token, CSRF token and exact-origin allowlist.
 - User-scoped project CRUD with optimistic revision checks.
@@ -14,15 +15,16 @@ Independent account and cloud-save API for PStudio. Runtime: Cloudflare Workers;
 Cloudflare's current D1 Free limits include 500 MB per database, 5 GB total D1 storage per account, 5 million rows read/day, 100,000 rows written/day, and a 2,000,000-byte maximum BLOB/row size. Asset chunking stays below the per-row limit. These are service quotas, not a promise of unlimited storage or permanent availability. The API must report quota errors without pretending a save succeeded.
 
 ## Not production-ready yet
-OAuth (Google/Discord/GitHub/X), password recovery, account export/deletion UI, editor integration, local-data migration, automated backups/restore drills, and production security/load tests remain outstanding. Email verification also requires a configured email sender and verified sender domain. Do not switch PStudio to cloud-only saves until upload, read-back, offline behavior, conflict handling and recovery have been tested. Keep local data intact.
+Password recovery, account export/deletion UI, editor integration, local-data migration, automated backups/restore drills, and production security/load tests remain outstanding. Email verification also requires a configured email sender and verified sender domain. Do not switch PStudio to cloud-only saves until upload, read-back, offline behavior, conflict handling and recovery have been tested. Keep local data intact.
 
 ## Setup
 1. Install Node.js and run `npm install`.
 2. The D1 database `pstudio-db` is already provisioned; its ID is configured in `wrangler.toml`.
 3. Apply schema with `npm run db:migrate:remote`.
 4. Configure `RESEND_API_KEY` and `MAIL_FROM` as Worker secrets only after the sender service/domain is ready.
-5. Replace the `PUBLIC_API_ORIGIN` placeholder with the deployed Worker URL and verify the exact `ALLOWED_ORIGINS`.
-6. Deploy with `npm run deploy`; check `/health`.
+5. Configure provider OAuth secrets as Worker secrets: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `X_CLIENT_ID`, `X_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `DISCORD_CLIENT_ID`, and `DISCORD_CLIENT_SECRET`. Each provider's OAuth callback URL is `https://pstudio-cloud.sabu66641.workers.dev/v1/auth/oauth/{provider}/callback` where `{provider}` is `google`, `x`, `github`, or `discord`.
+6. Verify the exact `PUBLIC_API_ORIGIN` and `ALLOWED_ORIGINS`.
+7. Deploy with `npm run deploy`; check `/health`.
 
 Never commit credentials or paste them into chat. D1 supports point-in-time recovery on the Free plan, but independent backups and restore tests are still required before production use.
 
@@ -30,6 +32,9 @@ Never commit credentials or paste them into chat. D1 supports point-in-time reco
 - `POST /v1/auth/register` `{email,password}` (password 12–128 chars)
 - `GET /v1/auth/verify?token=...`
 - `POST /v1/auth/login` `{email,password}`
+- `GET /v1/auth/oauth/{google|x|github|discord}` (start OAuth)
+- `GET /v1/auth/oauth/{google|x|github|discord}/callback` (provider callback)
+- `GET /v1/auth/providers` (returns only OAuth providers with both Worker secrets configured)
 - `GET /v1/auth/me`
 - `POST /v1/auth/logout` (CSRF required)
 - `GET|POST /v1/projects`
