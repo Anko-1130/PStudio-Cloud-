@@ -15,7 +15,83 @@ async function mail(env,to,link){if(!env.RESEND_API_KEY||!env.MAIL_FROM)throw Er
 async function limit(env,key,max,seconds){const bucket=Math.floor(now()/seconds),id=key+':'+bucket;await env.DB.prepare('INSERT INTO rate_limits(id,count,expires_at) VALUES(?,1,?) ON CONFLICT(id) DO UPDATE SET count=count+1').bind(id,(bucket+1)*seconds).run();const row=await env.DB.prepare('SELECT count FROM rate_limits WHERE id=?').bind(id).first();if(row.count>max)throw Error('RATE_LIMITED');}
 async function userFor(req,env){const raw=(req.headers.get('Cookie')||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('ps_session='))?.slice(11);if(!raw)return null;const row=await env.DB.prepare('SELECT u.id,u.email,u.email_verified,u.plan,s.csrf_token,s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?').bind(await hash(raw)).first();return row&&row.expires_at>=now()&&row.email_verified?row:null;}
 async function session(userId,env){const token=b64(bytes(32)),csrf=b64(bytes(24)),expires=now()+2592000;await env.DB.prepare('INSERT INTO sessions(id,user_id,token_hash,csrf_token,expires_at,created_at) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),userId,await hash(token),csrf,expires,now()).run();return {token,csrf};}
+
+const OAUTH_PROVIDERS = {
+ google:{client:'GOOGLE_CLIENT_ID',secret:'GOOGLE_CLIENT_SECRET',authorize:'https://accounts.google.com/o/oauth2/v2/auth',token:'https://oauth2.googleapis.com/token',scope:'openid email profile'},
+ github:{client:'GITHUB_CLIENT_ID',secret:'GITHUB_CLIENT_SECRET',authorize:'https://github.com/login/oauth/authorize',token:'https://github.com/login/oauth/access_token',scope:'read:user user:email'},
+ discord:{client:'DISCORD_CLIENT_ID',secret:'DISCORD_CLIENT_SECRET',authorize:'https://discord.com/oauth2/authorize',token:'https://discord.com/api/oauth2/token',scope:'identify email'},
+ x:{client:'X_CLIENT_ID',secret:'X_CLIENT_SECRET',authorize:'https://twitter.com/i/oauth2/authorize',token:'https://api.x.com/2/oauth2/token',scope:'users.read tweet.read'}
+};
+const oauthRedirect=(origin,provider)=>origin+'/v1/auth/oauth/'+provider+'/callback';
+const formBody=o=>new URLSearchParams(o).toString();
+async function providerProfile(provider,accessToken){
+ const headers={authorization:'Bearer '+accessToken,accept:'application/json'};
+ if(provider==='google'){
+  const r=await fetch('https://openidconnect.googleapis.com/v1/userinfo',{headers});if(!r.ok)throw Error('OAUTH_PROFILE_FAILED');const d=await r.json();
+  return {subject:String(d.sub),email:d.email_verified?String(d.email||'').toLowerCase():'',displayName:d.name||d.given_name||'Google user',avatarUrl:d.picture||''};
+ }
+ if(provider==='github'){
+  headers['user-agent']='PStudio-Cloud';
+  const r=await fetch('https://api.github.com/user',{headers});if(!r.ok)throw Error('OAUTH_PROFILE_FAILED');const d=await r.json();
+  const er=await fetch('https://api.github.com/user/emails',{headers});let email='';
+  if(er.ok){const list=await er.json();const item=list.find(x=>x.primary&&x.verified)||list.find(x=>x.verified);if(item)email=String(item.email||'').toLowerCase();}
+  return {subject:String(d.id),email,displayName:d.name||d.login||'GitHub user',avatarUrl:d.avatar_url||''};
+ }
+ if(provider==='discord'){
+  const r=await fetch('https://discord.com/api/users/@me',{headers});if(!r.ok)throw Error('OAUTH_PROFILE_FAILED');const d=await r.json();
+  const avatar=d.avatar?'https://cdn.discordapp.com/avatars/'+d.id+'/'+d.avatar+'.png?size=256':'';
+  return {subject:String(d.id),email:d.verified?String(d.email||'').toLowerCase():'',displayName:d.global_name||d.username||'Discord user',avatarUrl:avatar};
+ }
+ if(provider==='x'){
+  const r=await fetch('https://api.x.com/2/users/me?user.fields=profile_image_url,name,username',{headers});if(!r.ok)throw Error('OAUTH_PROFILE_FAILED');const d=(await r.json()).data||{};
+  return {subject:String(d.id||''),email:'',displayName:d.name||d.username||'X user',avatarUrl:String(d.profile_image_url||'').replace('_normal','_400x400')};
+ }
+ throw Error('OAUTH_PROVIDER_INVALID');
+}
+async function oauthStart(provider,url,env){
+ const cfg=OAUTH_PROVIDERS[provider];if(!cfg||!env[cfg.client]||!env[cfg.secret])return out({error:'OAUTH_PROVIDER_NOT_CONFIGURED'},503);
+ const state=b64(bytes(32)),verifier=b64(bytes(48)),challenge=b64(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(verifier))));
+ const origin=(env.PUBLIC_API_ORIGIN||url.origin).replace(/\/$/,'');
+ const returnOrigin=(url.searchParams.get('return_to')||'').trim();
+ const allowed=(env.ALLOWED_ORIGINS||'').split(',').map(x=>x.trim());
+ const destination=allowed.includes(returnOrigin)?returnOrigin:allowed[0];
+ await env.DB.prepare('INSERT INTO oauth_states(state_hash,provider,verifier,return_origin,expires_at,created_at) VALUES(?,?,?,?,?,?)').bind(await hash(state),provider,verifier,destination,now()+600,now()).run();
+ const q={client_id:env[cfg.client],redirect_uri:oauthRedirect(origin,provider),response_type:'code',scope:cfg.scope,state,code_challenge:challenge,code_challenge_method:'S256'};
+ if(provider==='google')q.access_type='online';
+ if(provider==='discord')q.prompt='consent';
+ return Response.redirect(cfg.authorize+'?'+new URLSearchParams(q).toString(),302);
+}
+async function oauthCallback(provider,url,env){
+ const cfg=OAUTH_PROVIDERS[provider],state=url.searchParams.get('state')||'',code=url.searchParams.get('code')||'';
+ const row=state?await env.DB.prepare('SELECT provider,verifier,return_origin FROM oauth_states WHERE state_hash=? AND expires_at>=?').bind(await hash(state),now()).first():null;
+ if(!row||row.provider!==provider||!code)return new Response('OAuth state validation failed. Return to PStudio and try again.',{status:400});
+ await env.DB.prepare('DELETE FROM oauth_states WHERE state_hash=?').bind(await hash(state)).run();
+ const origin=(env.PUBLIC_API_ORIGIN||url.origin).replace(/\/$/,'');
+ const redirect=oauthRedirect(origin,provider);
+ const tokenResponse=await fetch(cfg.token,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded',accept:'application/json'},body:formBody({grant_type:'authorization_code',code,redirect_uri:redirect,client_id:env[cfg.client],client_secret:env[cfg.secret],code_verifier:row.verifier})});
+ if(!tokenResponse.ok)throw Error('OAUTH_TOKEN_EXCHANGE_FAILED');
+ const tokenData=await tokenResponse.json();if(!tokenData.access_token)throw Error('OAUTH_TOKEN_EXCHANGE_FAILED');
+ const profile=await providerProfile(provider,tokenData.access_token);if(!profile.subject)throw Error('OAUTH_PROFILE_FAILED');
+ let identity=await env.DB.prepare('SELECT user_id FROM oauth_identities WHERE provider=? AND subject=?').bind(provider,profile.subject).first();
+ let userId=identity?.user_id;
+ if(!userId&&profile.email){
+  const existing=await env.DB.prepare('SELECT id,email_verified FROM users WHERE email=?').bind(profile.email).first();
+  if(existing?.email_verified)userId=existing.id;
+ }
+ if(!userId){
+  userId=crypto.randomUUID();const synthetic=provider+'-'+(await hash(profile.subject)).slice(0,32)+'@oauth.pstudio.invalid';
+  const randomPassword=b64(bytes(48)),p=await passHash(randomPassword);
+  await env.DB.prepare("INSERT INTO users(id,email,password_hash,password_salt,email_verified,plan,created_at,updated_at) VALUES(?,?,?,?,1,'free',?,?)").bind(userId,profile.email||synthetic,p.hash,p.salt,now(),now()).run();
+ }
+ await env.DB.prepare('INSERT INTO oauth_identities(id,provider,subject,user_id,email,display_name,avatar_url,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(provider,subject) DO UPDATE SET user_id=excluded.user_id,email=excluded.email,display_name=excluded.display_name,avatar_url=excluded.avatar_url,updated_at=excluded.updated_at').bind(crypto.randomUUID(),provider,profile.subject,userId,profile.email||null,profile.displayName||null,profile.avatarUrl||null,now(),now()).run();
+ const s=await session(userId,env);
+ const destination=row.return_origin||((env.ALLOWED_ORIGINS||'').split(',')[0]||'https://pstudio.onrender.com');
+ return new Response(null,{status:302,headers:{location:destination+'/?pstudio_oauth=success','set-cookie':cookie(s.token,2592000),'cache-control':'no-store'}});
+}
+
 export default {async fetch(req,env){const ch=cors(req,env),url=new URL(req.url);if(req.method==='OPTIONS')return new Response(null,{status:204,headers:ch});try{if(url.pathname==='/health')return out({ok:true,service:'PStudio Cloud',time:now()},200,ch);if(!url.pathname.startsWith('/v1/'))return out({error:'NOT_FOUND'},404,ch);const origin=req.headers.get('Origin');if(origin&&!ch['access-control-allow-origin'])return out({error:'ORIGIN_NOT_ALLOWED'},403,ch);
+const oauthMatch=url.pathname.match(/^\\/v1\\/auth\\/oauth\\/(google|x|github|discord)(?:\\/(callback))?$/);
+if(oauthMatch&&req.method==='GET'){const provider=oauthMatch[1];if(oauthMatch[2])return await oauthCallback(provider,url,env);return await oauthStart(provider,url,env);}
 if(url.pathname==='/v1/auth/register'&&req.method==='POST'){const d=await body(req),email=String(d.email||'').trim().toLowerCase(),password=String(d.password||'');if(!emailOk(email)||email.length>254)return out({error:'INVALID_EMAIL'},400,ch);if(password.length<12||password.length>128)return out({error:'PASSWORD_POLICY'},400,ch);await limit(env,'register:'+email,4,3600);if(await env.DB.prepare('SELECT id FROM users WHERE email=?').bind(email).first())return out({error:'ACCOUNT_EXISTS'},409,ch);const p=await passHash(password),id=crypto.randomUUID(),token=b64(bytes(32)),created=now();await env.DB.batch([env.DB.prepare("INSERT INTO users(id,email,password_hash,password_salt,email_verified,plan,created_at,updated_at) VALUES(?,?,?, ?,0,'free',?,?)").bind(id,email,p.hash,p.salt,created,created),env.DB.prepare('INSERT INTO email_verifications(id,user_id,token_hash,expires_at,created_at) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),id,await hash(token),created+3600,created)]);try{await mail(env,email,(env.PUBLIC_API_ORIGIN||url.origin)+'/v1/auth/verify?token='+encodeURIComponent(token));}catch(e){await env.DB.prepare('DELETE FROM users WHERE id=?').bind(id).run();throw e;}return out({ok:true,message:'Verification email sent.'},201,ch);}
 if(url.pathname==='/v1/auth/resend-verification'&&req.method==='POST'){const d=await body(req),email=String(d.email||'').trim().toLowerCase();if(!emailOk(email)||email.length>254)return out({error:'INVALID_EMAIL'},400,ch);await limit(env,'resend-verification:'+email,3,3600);const user=await env.DB.prepare('SELECT id,email_verified FROM users WHERE email=?').bind(email).first();if(user&&!user.email_verified){const token=b64(bytes(32)),created=now();await env.DB.prepare('INSERT INTO email_verifications(id,user_id,token_hash,expires_at,created_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET id=excluded.id,token_hash=excluded.token_hash,expires_at=excluded.expires_at,created_at=excluded.created_at').bind(crypto.randomUUID(),user.id,await hash(token),created+3600,created).run();await mail(env,email,(env.PUBLIC_API_ORIGIN||url.origin)+'/v1/auth/verify?token='+encodeURIComponent(token));}return out({ok:true,message:'If the account needs verification, a new email has been sent.'},200,ch);}
 if(url.pathname==='/v1/auth/verify'&&req.method==='GET'){const token=url.searchParams.get('token')||'',row=await env.DB.prepare('SELECT user_id FROM email_verifications WHERE token_hash=? AND expires_at>=?').bind(await hash(token),now()).first();if(!row)return out({error:'INVALID_OR_EXPIRED_TOKEN'},400,ch);await env.DB.batch([env.DB.prepare('UPDATE users SET email_verified=1,updated_at=? WHERE id=?').bind(now(),row.user_id),env.DB.prepare('DELETE FROM email_verifications WHERE user_id=?').bind(row.user_id)]);return out({ok:true,message:'Email verified. You can sign in.'},200,ch);}
