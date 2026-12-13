@@ -107,16 +107,20 @@ test('OAuth registration can proceed without a pre-entered email and uses a shor
 });
 
 
-test('password hashing uses Node crypto PBKDF2 at 310000 iterations, compatible with Workers runtime', async () => {
+test('password hashing stays at the Cloudflare production PBKDF2 ceiling and matches the standard vector', async () => {
   const password = 'PStudio-Example-Password-2026';
   const salt = '00112233445566778899aabbccddeeff';
   const actual = await passHash(password, salt);
-  const expected = pbkdf2Sync(password, Buffer.from(salt, 'hex'), 310000, 32, 'sha256').toString('hex');
+  const expected = pbkdf2Sync(password, Buffer.from(salt, 'hex'), 100_000, 32, 'sha256').toString('hex');
   assert.equal(actual.salt, salt);
   assert.equal(actual.hash, expected);
   assert.equal(actual.hash.length, 64);
-  assert.ok(source.includes("import { pbkdf2 as nodePbkdf2 } from 'node:crypto';"));
-  assert.ok(!source.includes("iterations:310000,hash:'SHA-256'"));
+  assert.ok(source.includes('const CLOUDFLARE_PBKDF2_MAX_ITERATIONS = 100_000;'));
+  assert.ok(source.includes('const PASSWORD_HASH_ITERATIONS = 100_000;'));
+  assert.ok(source.includes('iterations:PASSWORD_HASH_ITERATIONS'));
+  assert.ok(source.includes('PASSWORD_HASH_ITERATIONS>CLOUDFLARE_PBKDF2_MAX_ITERATIONS'));
+  assert.ok(!source.includes('nodePbkdf2'));
+  assert.ok(!source.includes('310000'));
 });
 
 test('password hash generation is deterministic for a supplied salt and changes with the password', async () => {
@@ -128,10 +132,23 @@ test('password hash generation is deterministic for a supplied salt and changes 
   assert.notEqual(first.hash, different.hash);
 });
 
+test('OAuth registration never invokes password hashing for credentials the user does not possess', () => {
+  assert.ok(source.includes('const oauthPasswordPlaceholder=()=>({salt:hex(bytes(16)),hash:hex(bytes(32))});'));
+  const oauthStart = source.indexOf('async function oauthCallback');
+  const oauthEnd = source.indexOf('export default', oauthStart);
+  assert.ok(oauthStart >= 0 && oauthEnd > oauthStart);
+  assert.ok(!source.slice(oauthStart, oauthEnd).includes('passHash('));
+  const completionStart = source.indexOf("if(url.pathname==='/v1/auth/oauth/complete-registration'");
+  const completionEnd = source.indexOf("if(url.pathname==='/v1/auth/register'", completionStart);
+  assert.ok(completionStart >= 0 && completionEnd > completionStart);
+  assert.ok(!source.slice(completionStart, completionEnd).includes('passHash('));
+  assert.ok(source.includes('await passHash(password)'));
+});
+
 
 test('OAuth callback failures expose a safe stage code instead of masking every exception as database_error', () => {
   assert.ok(source.includes("let stage='OAUTH_STATE_LOOKUP';try{"));
-  for (const stage of ['OAUTH_TOKEN_EXCHANGE','OAUTH_PROFILE_LOOKUP','OAUTH_IDENTITY_LOOKUP','OAUTH_PASSWORD_HASH','OAUTH_ACCOUNT_BATCH','OAUTH_EMAIL_SEND','OAUTH_LOGIN_CODE_WRITE']) {
+  for (const stage of ['OAUTH_TOKEN_EXCHANGE','OAUTH_PROFILE_LOOKUP','OAUTH_IDENTITY_LOOKUP','OAUTH_ACCOUNT_BATCH','OAUTH_EMAIL_SEND','OAUTH_LOGIN_CODE_WRITE']) {
     assert.ok(source.includes("stage='"+stage+"'"), 'missing OAuth diagnostic stage: '+stage);
   }
   assert.ok(source.includes("const stageFailure=message.match(/^OAUTH_STAGE:([A-Z_]+)$/)"));
