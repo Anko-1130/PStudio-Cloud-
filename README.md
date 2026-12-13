@@ -24,7 +24,7 @@ Password recovery, account export/deletion UI, editor integration, local-data mi
 4. Configure `RESEND_API_KEY` and `MAIL_FROM` as Worker secrets only after the sender service/domain is ready.
 5. Configure provider OAuth secrets as Worker secrets: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `X_CLIENT_ID`, `X_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `DISCORD_CLIENT_ID`, and `DISCORD_CLIENT_SECRET`. Each provider's OAuth callback URL is `https://pstudio-cloud.sabu66641.workers.dev/v1/auth/oauth/{provider}/callback` where `{provider}` is `google`, `x`, `github`, or `discord`.
 6. Verify the exact `PUBLIC_API_ORIGIN` and `ALLOWED_ORIGINS`.
-6. Deploy with `npm run deploy`; check `/health`.
+7. Deploy with `npm run deploy`; check `/health`.
 
 Never commit credentials or paste them into chat. D1 supports point-in-time recovery on the Free plan, but independent backups and restore tests are still required before production use.
 
@@ -34,6 +34,7 @@ Never commit credentials or paste them into chat. D1 supports point-in-time reco
 - `POST /v1/auth/login` `{email,password}`
 - `GET /v1/auth/oauth/{google|x|github|discord}` (start OAuth)
 - `GET /v1/auth/oauth/{google|x|github|discord}/callback` (provider callback)
+- `GET /v1/auth/providers` (returns only OAuth providers with both Worker secrets configured)
 - `GET /v1/auth/me`
 - `POST /v1/auth/logout` (CSRF required)
 - `GET|POST /v1/projects`
