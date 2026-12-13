@@ -31,7 +31,7 @@ test('password login requires a verified email and issues a secure session cooki
 
 test('logout validates CSRF for an active session and clears the cookie', () => {
   const start = source.indexOf("if(url.pathname==='/v1/auth/logout'&&req.method==='POST')");
-  const end = source.indexOf("const u=await userFor(req,env)", start);
+  const end = source.indexOf("const u=await userFor(req,env);if(!u)return out({error:'AUTHENTICATION_REQUIRED'", start);
   const route = source.slice(start, end);
   assert.ok(route.includes("X-CSRF-Token"));
   assert.ok(route.includes("DELETE FROM sessions WHERE token_hash=?"));
