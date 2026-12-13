@@ -58,7 +58,7 @@ test('OAuth login requires an existing provider identity and never auto-register
   assert.ok(callback.includes("if(row.intent==='login')"));
   assert.ok(callback.includes("if(!userId)throw Error('OAUTH_ACCOUNT_NOT_FOUND')"));
   assert.ok(callback.includes("if(!linked||!String(linked.email||'').endsWith('@oauth.pstudio.invalid'))throw Error('OAUTH_ACCOUNT_EXISTS')"));
-  assert.ok(callback.includes("if(existing&&existing.id!==userId)throw Error('OAUTH_EMAIL_EXISTS')"));
+  assert.ok(callback.includes("stage='OAUTH_ACCOUNT_BATCH'"));
 });
 
 test('OAuth completion redirects preserve the selected account mode', () => {
@@ -99,4 +99,13 @@ test('email verification accepts exactly eight ASCII digits', () => {
   for (const value of ['1234567', '123456789', '1234abcd', '１２３４５６７８', '', '12345678x']) {
     assert.equal(isVerificationCode(value), false, 'unexpectedly accepted ' + JSON.stringify(value));
   }
+});
+
+
+test('OAuth registration relies on the users.email unique constraint, not a preflight email SELECT', () => {
+  const callback = source.slice(source.indexOf('async function oauthCallback'), source.indexOf('export default'));
+  assert.ok(!callback.includes("stage='OAUTH_EMAIL_CHECK'"));
+  assert.ok(!callback.includes("SELECT id FROM users WHERE email=? LIMIT 1"));
+  assert.ok(callback.includes("stage='OAUTH_ACCOUNT_BATCH'"));
+  assert.ok(callback.includes("throw new Error('OAUTH_EMAIL_EXISTS')"));
 });
