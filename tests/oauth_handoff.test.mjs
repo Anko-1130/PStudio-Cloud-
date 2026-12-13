@@ -18,7 +18,7 @@ test('OAuth callback creates a hashed, short-lived one-time handoff code in the 
   assert.ok(source.includes('DELETE FROM oauth_login_codes WHERE expires_at<?'));
   const callback = source.slice(source.indexOf('async function oauthCallback'), source.indexOf('export default'));
   assert.ok(callback.indexOf('INSERT INTO oauth_login_codes') < callback.indexOf('DELETE FROM oauth_states'));
-  assert.ok(source.includes('SELECT return_origin FROM oauth_states WHERE state_hash=? AND expires_at>=?'));
+  assert.ok(source.includes('SELECT return_origin,intent FROM oauth_states WHERE state_hash=? AND expires_at>=?'));
   assert.ok(!source.includes("location:destination+'/?pstudio_oauth=success'"));
 });
 
@@ -44,4 +44,28 @@ test('OAuth handoff migration stores only a code hash and expires old codes', ()
   assert.ok(migration.includes('user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE'));
   assert.ok(migration.includes('expires_at INTEGER NOT NULL'));
   assert.ok(migration.includes('oauth_login_codes_expiry_idx'));
+});
+
+test('OAuth state preserves login versus registration intent', () => {
+  assert.ok(source.includes("const intent=url.searchParams.get('intent')==='register'?'register':'login'"));
+  assert.ok(source.includes('return_origin,intent,expires_at,created_at'));
+  assert.ok(source.includes('SELECT provider,verifier,return_origin,intent FROM oauth_states'));
+});
+test('OAuth login requires an existing provider identity and never auto-registers', () => {
+  const callback = source.slice(source.indexOf('async function oauthCallback'), source.indexOf('export default'));
+  assert.ok(callback.includes("if(row.intent==='login')"));
+  assert.ok(callback.includes("if(!userId)throw Error('OAUTH_ACCOUNT_NOT_FOUND')"));
+  assert.ok(callback.includes("if(userId)throw Error('OAUTH_ACCOUNT_EXISTS')"));
+  assert.ok(callback.includes("if(existing)throw Error('OAUTH_EMAIL_EXISTS')"));
+});
+
+test('OAuth completion redirects preserve the selected account mode', () => {
+  assert.ok(source.includes("pstudio_oauth=exchange&intent='+encodeURIComponent(row.intent||'login')"));
+  assert.ok(source.includes("SELECT return_origin,intent FROM oauth_states WHERE state_hash=?"));
+  assert.ok(source.includes("&intent='+encodeURIComponent(intent)+'&oauth_error='+reason"));
+});
+
+test('OAuth callback failure preserves mode and safely defaults invalid state', () => {
+  assert.ok(source.includes("encodeURIComponent(row?.intent||'login')+'&oauth_error='+reason"));
+  assert.ok(source.includes("encodeURIComponent(intent)+'&oauth_error='+reason"));
 });
