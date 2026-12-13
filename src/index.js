@@ -22,7 +22,7 @@ const OAUTH_PROVIDERS = {
  discord:{client:'DISCORD_CLIENT_ID',secret:'DISCORD_CLIENT_SECRET',authorize:'https://discord.com/oauth2/authorize',token:'https://discord.com/api/oauth2/token',scope:'identify email'},
  x:{client:'X_CLIENT_ID',secret:'X_CLIENT_SECRET',authorize:'https://twitter.com/i/oauth2/authorize',token:'https://api.x.com/2/oauth2/token',scope:'users.read tweet.read'}
 };
-const oauthRedirect=(origin,provider)=>origin+'/v1/auth/oauth/'+provider+'/callback';
+const oauthRedirect=provider=>'https://pstudio-engine.abrdns.com/cloud-api/v1/auth/oauth/'+provider+'/callback';
 const formBody=o=>new URLSearchParams(o).toString();
 async function providerProfile(provider,accessToken){
  const headers={authorization:'Bearer '+accessToken,accept:'application/json'};
@@ -56,9 +56,9 @@ async function oauthStart(provider,url,env){
  if(!cfg||!env[cfg.client]||!env[cfg.secret])return Response.redirect(destination+'/?pstudio_oauth=not_configured&provider='+encodeURIComponent(provider),302);
  await env.DB.prepare('DELETE FROM oauth_states WHERE expires_at<?').bind(now()).run();
  const state=b64(bytes(32)),verifier=b64(bytes(48)),challenge=b64(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(verifier))));
- const origin=(env.PUBLIC_API_ORIGIN||url.origin).replace(/\/$/,'');
+
  await env.DB.prepare('INSERT INTO oauth_states(state_hash,provider,verifier,return_origin,expires_at,created_at) VALUES(?,?,?,?,?,?)').bind(await hash(state),provider,verifier,destination,now()+600,now()).run();
- const q={client_id:env[cfg.client],redirect_uri:oauthRedirect(origin,provider),response_type:'code',scope:cfg.scope,state,code_challenge:challenge,code_challenge_method:'S256'};
+ const q={client_id:env[cfg.client],redirect_uri:oauthRedirect(provider),response_type:'code',scope:cfg.scope,state,code_challenge:challenge,code_challenge_method:'S256'};
  if(provider==='google')q.access_type='online';
  if(provider==='discord')q.prompt='consent';
  return Response.redirect(cfg.authorize+'?'+new URLSearchParams(q).toString(),302);
@@ -68,7 +68,7 @@ async function oauthCallback(provider,url,env){
  const row=state?await env.DB.prepare('SELECT provider,verifier,return_origin FROM oauth_states WHERE state_hash=? AND expires_at>=?').bind(await hash(state),now()).first():null;
  if(!row||row.provider!==provider||!code){const destination=row?.return_origin||((env.ALLOWED_ORIGINS||'').split(',')[0]||'https://pstudio.onrender.com');const reason=url.searchParams.has('error')?'provider_denied':'invalid_state';return Response.redirect(destination+'/?pstudio_oauth=failed&provider='+encodeURIComponent(provider)+'&oauth_error='+reason,302);}
  const origin=(env.PUBLIC_API_ORIGIN||url.origin).replace(/\/$/,'');
- const redirect=oauthRedirect(origin,provider);
+ const redirect=oauthRedirect(provider);
  const tokenResponse=await fetch(cfg.token,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded',accept:'application/json'},body:formBody({grant_type:'authorization_code',code,redirect_uri:redirect,client_id:env[cfg.client],client_secret:env[cfg.secret],code_verifier:row.verifier})});
  const tokenData=await tokenResponse.json().catch(()=>({}));
  if(!tokenResponse.ok||!tokenData.access_token){
