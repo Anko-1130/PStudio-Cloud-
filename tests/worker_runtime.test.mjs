@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import worker from '../src/index.js';
 
 const ORIGIN = 'https://pstudio-engine.abrdns.com';
@@ -86,6 +85,15 @@ function createHarness() {
   const database = new LocalD1();
   const mailRequests = [];
   const mailState = { fail: false };
+  const oauthState = {
+    profile: {
+      sub: 'google-runtime-subject',
+      email: 'oauth-runtime@example.test',
+      email_verified: true,
+      name: 'OAuth Runtime User',
+      picture: 'https://example.test/avatar.png',
+    },
+  };
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -93,6 +101,12 @@ function createHarness() {
       const payload = JSON.parse(String(init?.body ?? '{}'));
       mailRequests.push(payload);
       return Response.json(mailState.fail ? { ok: false } : { ok: true });
+    }
+    if (url === 'https://oauth2.googleapis.com/token') {
+      return Response.json({ access_token: 'google-runtime-access-token' });
+    }
+    if (url === 'https://openidconnect.googleapis.com/v1/userinfo') {
+      return Response.json(oauthState.profile);
     }
     return originalFetch(input, init);
   };
@@ -103,6 +117,8 @@ function createHarness() {
     PUBLIC_API_ORIGIN: 'https://pstudio-cloud.test',
     GAS_MAIL_URL: MAIL_URL,
     GAS_MAIL_SECRET: 'integration-test-secret',
+    GOOGLE_CLIENT_ID: 'google-runtime-client',
+    GOOGLE_CLIENT_SECRET: 'google-runtime-secret',
   };
 
   return {
@@ -110,6 +126,7 @@ function createHarness() {
     env,
     mailRequests,
     mailState,
+    oauthState,
     restore() {
       globalThis.fetch = originalFetch;
       database.close();
@@ -385,6 +402,133 @@ test('Worker runtime: failed email delivery rolls back the pending account', asy
       'SELECT user_id FROM email_verification_codes'
     ).first();
     assert.equal(verification, null);
+  } finally {
+    harness.restore();
+  }
+});
+
+test('Worker runtime: Google OAuth registration, email verification, and one-time login handoff', async () => {
+  const harness = createHarness();
+  try {
+    const start = await request(
+      harness.env,
+      '/v1/auth/oauth/google?' + new URLSearchParams({ return_to: ORIGIN, intent: 'register' }),
+    );
+    assert.equal(start.status, 302);
+    const authorization = new URL(start.headers.get('location'));
+    assert.equal(authorization.origin, 'https://accounts.google.com');
+    assert.equal(authorization.searchParams.get('code_challenge_method'), 'S256');
+    const state = authorization.searchParams.get('state');
+    assert.ok(state);
+
+    const callback = await request(
+      harness.env,
+      '/v1/auth/oauth/google/callback?' + new URLSearchParams({ state, code: 'google-authorization-code' }),
+    );
+    assert.equal(callback.status, 302);
+    const destination = new URL(callback.headers.get('location'));
+    assert.equal(destination.origin, ORIGIN);
+    assert.equal(destination.searchParams.get('pstudio_oauth'), 'verification_sent');
+    assert.equal(destination.searchParams.get('intent'), 'register');
+
+    const mail = harness.mailRequests.at(-1);
+    assert.equal(mail.to, 'oauth-runtime@example.test');
+    assert.match(mail.verificationCode, /^[0-9]{8}$/);
+    const verified = await request(harness.env, '/v1/auth/verify-code', {
+      method: 'POST',
+      json: { email: mail.to, code: mail.verificationCode },
+    });
+    assert.equal(verified.status, 200);
+
+    const loginStart = await request(
+      harness.env,
+      '/v1/auth/oauth/google?' + new URLSearchParams({ return_to: ORIGIN, intent: 'login' }),
+    );
+    assert.equal(loginStart.status, 302);
+    const loginAuthorization = new URL(loginStart.headers.get('location'));
+    const loginState = loginAuthorization.searchParams.get('state');
+    const loginCallback = await request(
+      harness.env,
+      '/v1/auth/oauth/google/callback?' + new URLSearchParams({ state: loginState, code: 'google-login-code' }),
+    );
+    assert.equal(loginCallback.status, 302);
+    const handoff = new URL(loginCallback.headers.get('location'));
+    assert.equal(handoff.searchParams.get('pstudio_oauth'), 'exchange');
+    const exchangeCode = new URLSearchParams(handoff.hash.slice(1)).get('pstudio_oauth_code');
+    assert.ok(exchangeCode);
+
+    const exchanged = await request(harness.env, '/v1/auth/oauth/exchange', {
+      method: 'POST',
+      json: { code: exchangeCode },
+    });
+    assert.equal(exchanged.status, 200);
+    const session = await exchanged.json();
+    const cookie = (exchanged.headers.get('set-cookie') || '').match(/ps_session=[^;]+/)?.[0] || '';
+    assert.ok(cookie);
+    assert.ok(session.csrfToken);
+    const me = await request(harness.env, '/v1/auth/me', { cookie });
+    assert.equal(me.status, 200);
+    assert.equal((await me.json()).user.email, 'oauth-runtime@example.test');
+
+    const replay = await request(harness.env, '/v1/auth/oauth/exchange', {
+      method: 'POST',
+      json: { code: exchangeCode },
+    });
+    assert.equal(replay.status, 401);
+  } finally {
+    harness.restore();
+  }
+});
+
+test('Worker runtime: OAuth email-required ticket is consumed by registration completion', async () => {
+  const harness = createHarness();
+  try {
+    harness.oauthState.profile = {
+      sub: 'google-email-required-subject',
+      email: 'unverified-provider@example.test',
+      email_verified: false,
+      name: 'OAuth Email Required',
+      picture: '',
+    };
+
+    const start = await request(
+      harness.env,
+      '/v1/auth/oauth/google?' + new URLSearchParams({ return_to: ORIGIN, intent: 'register' }),
+    );
+    const authorization = new URL(start.headers.get('location'));
+    const state = authorization.searchParams.get('state');
+    const callback = await request(
+      harness.env,
+      '/v1/auth/oauth/google/callback?' + new URLSearchParams({ state, code: 'google-email-required-code' }),
+    );
+    assert.equal(callback.status, 302);
+    const destination = new URL(callback.headers.get('location'));
+    assert.equal(destination.searchParams.get('pstudio_oauth'), 'email_required');
+    const ticket = destination.searchParams.get('ticket');
+    assert.ok(ticket);
+
+    const email = 'manual-oauth-email@example.test';
+    const completed = await request(harness.env, '/v1/auth/oauth/complete-registration', {
+      method: 'POST',
+      json: { ticket, email },
+    });
+    assert.equal(completed.status, 201);
+    assert.equal((await completed.json()).ok, true);
+
+    const replay = await request(harness.env, '/v1/auth/oauth/complete-registration', {
+      method: 'POST',
+      json: { ticket, email },
+    });
+    assert.equal(replay.status, 401);
+    assert.equal((await replay.json()).error, 'OAUTH_TICKET_INVALID');
+
+    const mail = harness.mailRequests.at(-1);
+    assert.equal(mail.to, email);
+    const verified = await request(harness.env, '/v1/auth/verify-code', {
+      method: 'POST',
+      json: { email, code: mail.verificationCode },
+    });
+    assert.equal(verified.status, 200);
   } finally {
     harness.restore();
   }
